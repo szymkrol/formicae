@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from formicae_ui.analytics.exploration_diagnostics import (
+    ExplorationRun,
     apply_dotted_overrides,
     build_exploration_config,
     make_exploration_map,
@@ -51,6 +52,21 @@ def test_exploration_bench_mock(tmp_path: Path):
     text = csv_path.read_text(encoding="utf-8")
     assert "coverage" in text
     assert "mean_dist" in text
+    assert "population" in text
     summary = summarize_runs([run], ticks_of_interest=(40,))
     assert summary["n_runs"] == 1
     assert "40" in summary["coverage"]
+    assert summary["population"]["40"]["median"] >= 1
+    assert set(summary["found_share_by_ring"]) == {"12", "20"}
+    for series in summary["found_share_by_ring"].values():
+        assert 0.0 <= series["median"] <= 1.0
+
+
+def test_found_share_counts_unfound_clusters():
+    run = ExplorationRun(
+        first_discovery={0: 100, 1: None, 2: None, 3: 300},
+        cluster_ring={0: 40, 1: 40, 2: 80, 3: 80},
+    )
+    shares = summarize_runs([run], ticks_of_interest=())["found_share_by_ring"]
+    assert shares["40"]["median"] == 0.5
+    assert shares["80"]["median"] == 0.5

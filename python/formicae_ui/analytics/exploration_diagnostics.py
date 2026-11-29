@@ -42,6 +42,7 @@ class ExplorationSample:
     mean_dist: float
     p90_dist: float
     deliveries: int
+    population: int
     stored_energy: float
     combat_deaths: int
     discovered: list[bool]
@@ -51,6 +52,7 @@ class ExplorationSample:
 class ExplorationRun:
     samples: list[ExplorationSample] = field(default_factory=list)
     first_discovery: dict[int, int | None] = field(default_factory=dict)
+    cluster_ring: dict[int, int] = field(default_factory=dict)
     first_combat_tick: int | None = None
 
 
@@ -244,7 +246,10 @@ def sample_run(
     ticks: int = 2000,
 ) -> ExplorationRun:
     """Step the sim and collect exploration samples."""
-    run = ExplorationRun(first_discovery={c.index: None for c in clusters})
+    run = ExplorationRun(
+        first_discovery={c.index: None for c in clusters},
+        cluster_ring={c.index: c.radius for c in clusters},
+    )
     terrain = np.asarray(map_data["terrain"])
     colonies = np.asarray(map_data["colonies"])
     initial = cluster_volumes(sim, clusters)
@@ -253,6 +258,7 @@ def sample_run(
         tick = _tick(sim)
         metrics = sim.metrics()
         deliveries = int(np.asarray(metrics.get("deliveries", [0])).sum())
+        population = int(np.asarray(metrics.get("population", [0])).sum())
         combat = int(np.asarray(metrics.get("deaths_combat", [0])).sum())
         energy = float(np.asarray(sim.colonies())["stored_energy"].sum())
         mean_d, p90_d = nest_distances(sim, colonies, hill_radius)
@@ -272,6 +278,7 @@ def sample_run(
                 mean_dist=mean_d,
                 p90_dist=p90_d,
                 deliveries=deliveries,
+                population=population,
                 stored_energy=energy,
                 combat_deaths=combat,
                 discovered=discovered,
@@ -317,6 +324,21 @@ def summarize_runs(
                 return float(s.deliveries)
         return float(run.samples[-1].deliveries) if run.samples else None
 
+    def population_at(run: ExplorationRun, tick: int) -> float | None:
+        for s in run.samples:
+            if s.tick >= tick:
+                return float(s.population)
+        return float(run.samples[-1].population) if run.samples else None
+
+    def found_share(run: ExplorationRun, ring: int) -> float | None:
+        # Unfound clusters count as misses, unlike first-discovery ticks.
+        ids = [i for i, r in run.cluster_ring.items() if r == ring]
+        if not ids:
+            return None
+        return sum(run.first_discovery.get(i) is not None for i in ids) / len(ids)
+
+    rings = sorted({r for run in runs for r in run.cluster_ring.values()})
+
     discovery_ticks = []
     for run in runs:
         for t in run.first_discovery.values():
@@ -330,6 +352,12 @@ def summarize_runs(
         },
         "deliveries": {
             str(t): _series(lambda r, tt=t: deliveries_at(r, tt)) for t in ticks_of_interest
+        },
+        "population": {
+            str(t): _series(lambda r, tt=t: population_at(r, tt)) for t in ticks_of_interest
+        },
+        "found_share_by_ring": {
+            str(ring): _series(lambda r, rr=ring: found_share(r, rr)) for ring in rings
         },
         "mean_first_discovery": _series(
             lambda r: (
@@ -368,6 +396,7 @@ def write_run_csv(path, run: ExplorationRun, seed: int) -> None:
                 "mean_dist",
                 "p90_dist",
                 "deliveries",
+                "population",
                 "stored_energy",
                 "combat_deaths",
                 "n_discovered",
@@ -382,6 +411,7 @@ def write_run_csv(path, run: ExplorationRun, seed: int) -> None:
                     f"{s.mean_dist:.3f}",
                     f"{s.p90_dist:.3f}",
                     s.deliveries,
+                    s.population,
                     f"{s.stored_energy:.3f}",
                     s.combat_deaths,
                     sum(1 for d in s.discovered if d),

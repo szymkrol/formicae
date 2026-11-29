@@ -38,14 +38,12 @@ def parse_seeds(spec: str) -> list[int]:
     return seeds
 
 
-def load_sim(cfg: dict, map_data: dict, prefer_mock: bool = False):
-    if prefer_mock:
+def load_sim(cfg: dict, map_data: dict, use_mock: bool = False):
+    # No silent fallback: a mock run must never be reported as a C++ result.
+    if use_mock:
         import formicae_mock as formicae
     else:
-        try:
-            import formicae  # type: ignore
-        except Exception:
-            import formicae_mock as formicae
+        import formicae
     sim = formicae.Simulation(cfg)
     sim.initialize(map_data)
     return sim
@@ -62,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", default="artifacts/exploration")
     ap.add_argument("--set", dest="overrides", action="append", default=[])
     ap.add_argument("--mock", action="store_true")
+    ap.add_argument("--species", type=int, default=0, help="Species index from --config")
     ap.add_argument("--two-colonies", action="store_true", help="Enemy-discovery variant")
     args = ap.parse_args(argv)
 
@@ -70,6 +69,10 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     base = load_config(args.config)
+    if args.species:
+        species = base["species"]
+        others = [s for i, s in enumerate(species) if i != args.species]
+        base = {**base, "species": [species[args.species], *others]}
     cfg = build_exploration_config(base, width=args.width, height=args.height)
     if args.two_colonies:
         cfg["world"]["n_colonies"] = 2
@@ -88,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     runs = []
     for seed in seeds:
         run_cfg = apply_dotted_overrides(cfg, [f"seeds.sim_seed={seed}"])
-        sim = load_sim(run_cfg, map_data, prefer_mock=args.mock)
+        sim = load_sim(run_cfg, map_data, use_mock=args.mock)
         run = sample_run(
             sim,
             map_data=map_data,
@@ -116,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
         "engine": "mock" if args.mock else "c++",
         "ticks": args.ticks,
         "seeds": seeds,
+        "species": args.species,
         "overrides": args.overrides,
         "n_clusters": len(clusters),
         "summary": summarize_runs(runs, ticks_of_interest=interest),

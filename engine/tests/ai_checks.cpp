@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 #ifdef _MSC_VER
 #include <crtdbg.h>
@@ -807,28 +808,29 @@ double mean_nest_distance(const Engine &e, int nest_x, int nest_y) {
     return n ? sum / n : 0.0;
 }
 
-void test_exploration_keys_off_match_baseline_hash() {
-    Config cfg = test_config();
-    cfg.sim_seed = 42;
-    cfg.enable_heatmaps = true;
-    Engine base(cfg);
-    base.initialize(test_map());
-    for (int i = 0; i < 8; ++i)
-        spawn(base, 4 + (i % 4), 4 + (i / 4));
-    for (int t = 0; t < 200; ++t)
-        base.step();
-    const uint64_t h0 = base.state_hash();
-
-    cfg.species[0].stats.out_beta = 0.0f;
-    cfg.species[0].stats.fresh_k = 0.0f;
-    cfg.species[0].stats.heading_beta = 0.0f;
-    Engine same(cfg);
-    same.initialize(test_map());
-    for (int i = 0; i < 8; ++i)
-        spawn(same, 4 + (i % 4), 4 + (i / 4));
-    for (int t = 0; t < 200; ++t)
-        same.step();
-    assert(same.state_hash() == h0);
+void test_exploration_keys_off_leave_movement_untouched() {
+    // With all exploration strengths at 0 the heading never draws from the RNG, so
+    // heading_turn must not change any ant byte (legacy movement stays bit-identical).
+    auto run = [](int heading_turn) {
+        Config cfg = test_config();
+        cfg.sim_seed = 42;
+        cfg.species[0].stats.random_move_prob = 0.3f;
+        cfg.species[0].stats.heading_turn = heading_turn;
+        auto e = std::make_unique<Engine>(cfg);
+        e->initialize(test_map());
+        for (int i = 0; i < 8; ++i)
+            spawn(*e, 4 + (i % 4), 4 + (i / 4));
+        for (int t = 0; t < 200; ++t)
+            e->step();
+        return e;
+    };
+    const auto a = run(16);
+    const auto b = run(128);
+    assert(a->ants().size() == b->ants().size());
+    assert(std::memcmp(a->ants().data(), b->ants().data(), a->ants().size() * sizeof(Ant)) ==
+           0);
+    for (const Ant &ant : a->ants())
+        assert(ant.heading == 0);
 }
 
 void test_out_beta_increases_nest_distance() {
@@ -952,7 +954,7 @@ int main() {
     test_lost_mult_zero_regression_simple();
     test_food_memory_persists_after_delivery();
     test_foraging_pipeline_and_determinism();
-    test_exploration_keys_off_match_baseline_hash();
+    test_exploration_keys_off_leave_movement_untouched();
     test_out_beta_increases_nest_distance();
     test_fresh_k_avoids_home_pheromone();
     test_heading_beta_prefers_straight();

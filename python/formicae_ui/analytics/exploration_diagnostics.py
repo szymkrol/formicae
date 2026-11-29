@@ -96,7 +96,7 @@ def build_exploration_config(
         cfg["species"] = [cfg["species"][0]]
     cfg.setdefault("food", {})
     cfg["food"]["spawn_prob"] = 0.0
-    cfg["food"]["spawn_interval"] = 100_000
+    cfg["food"]["spawn_interval"] = 10_000
     cfg["food"]["max_food_cells"] = 10_000
     cfg.setdefault("colony", {})
     # Enough energy to keep spawning explorers during a short bench.

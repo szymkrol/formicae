@@ -101,7 +101,7 @@ One ant is a 44-byte plain-old-data record, so 100 000 ants fit in ~4.2 MB. The 
 | 20 | 1 | `timer` | u8 | Remaining flee ticks |
 | 21 | 1 | `explore_timer` | u8 | Ticks remaining ignoring FOOD after failed/erased visit; 0 = normal |
 | 22 | 1 | `fidelity_fail` | u8 | Reserved counter for failed remembered visits (v1: increment on memory failure) |
-| 23 | 1 | `pad` | u8 | Alignment/reserved padding, zeroed |
+| 23 | 1 | `heading` | u8 | Persistent exploration heading in 1/256 turns (0 when unused) |
 | 24 | 4 | `health` | f32 | Current health (maximum is in the species table) |
 | 28 | 4 | `carried_volume` | f32 | Units of food being carried |
 | 32 | 4 | `carried_density` | f32 | Energy per unit of the carried food |
@@ -218,7 +218,7 @@ Lost ants (movement-time behavior; state table unchanged): when `lost_mult > 0` 
 **Step 2 — Choose a cell.** Let `tau_max` be the maximum pheromone value of the followed channel over the ant's 3×3 neighbourhood (current cell and 8 surrounding cells, own species), with out-of-bounds treated as 0 and clamped to `[0, 1]`. Compute `s = min(1, tau_max / noise_tau_ref)` and `p_rand = random_move_prob * (1 - noise_damp_eff * s)`, where `noise_damp_eff = clamp(noise_damp * noise_damp_scale, 0, 1)`. Draw `r = rng.next_float()` unconditionally for the random-move gate; if `r < p_rand` pick a candidate uniformly. Otherwise draw a candidate at random with these weights:
 
 ```latex
-w = (\varepsilon + \tau)^{\alpha} \cdot h \cdot g \cdot \mathrm{grad} \cdot \mathrm{nav}
+w = (\varepsilon + \tau)^{\alpha} \cdot h \cdot g \cdot \mathrm{grad} \cdot \mathrm{nav} \cdot \mathrm{goal} \cdot \mathrm{out} \cdot \mathrm{head} \cdot \mathrm{fresh}
 ```
 
 | Term | Meaning |
@@ -230,6 +230,10 @@ w = (\varepsilon + \tau)^{\alpha} \cdot h \cdot g \cdot \mathrm{grad} \cdot \mat
 | `g` | `clamp(1 − k·d, 0.05, 3)`, where `d` is the DANGER value in the cell and `k` is `danger_k` (or `danger_k_home` when HOME at the ant's own cell is ≥ 0.9). Positive `k` makes the cell less attractive, negative `k` more |
 | `grad` | Sobel gradient bias on the followed channel: `grad = clamp(1 + grad_beta · align(dir), 0.5, 2.0)`, where `align(dir) = nx·DX[dir] + ny·DY[dir]`, `nx = gx/4`, `ny = gy/4`, `gx = (τ_NE + 2τ_E + τ_SE) − (τ_NW + 2τ_W + τ_SW)`, `gy = (τ_SW + 2τ_S + τ_SE) − (τ_NW + 2τ_N + τ_NE)` (x right, y down; out-of-bounds neighbours contribute 0). Controlled by `grad_beta` (default 2.0; 0 disables the bias). |
 | `nav` | Nest-direction bias when `beta_eff = nav_beta * nav_scale > 0` and the colony is alive: with nest center `(cx,cy)`, `hx=cx-ax`, `hy=cy-ay`, `inv=1/sqrt(d2)` if `d2=hx²+hy²>0` else neutral, `align_nav={-hy*inv,hx*inv,hy*inv,-hx*inv}` for `(N,E,S,W)` (y-down). Let `tau_min` be the minimum followed-channel value in the same 3×3 neighbourhood and `trail_dir=clamp((tau_max-tau_min)/noise_tau_ref,0,1)`; then `conf=1`, `nav_conf=1-tau_max·(0.5+0.5·trail_dir)`, `k=beta_eff·conf·nav_conf`, and `nav[d]=clamp(1+k·align_nav[d],nav_min,nav_max)`. Applied for FLEEING, RETURNING, and lost SEARCHING ants carrying nothing (lost when `lost_mult > 0` and `trail_age >= lost_mult * trail_len_home`; `lost_mult == 0` disables). `nav[d]=1` for other SEARCHING ants, dead colony, or `d2==0`. |
+| `goal` | Goal-mode alignment when remembering food (§5.4 goal mode); else 1 |
+| `out` | Outward nest bias for bare-ground SEARCHING: `out[d]=clamp(1−out_beta·(1−s)·align_nav[d], nav_min, nav_max)`. Active only when SEARCHING, empty, not goal/lost, and `s<1` (`tau_max < noise_tau_ref`). Default `out_beta=0` (off) |
+| `head` | Persistent heading for bare-ground SEARCHING: `head[d]=clamp(1+heading_beta·cos(dir−heading), 0.2, 3)`. `heading` is a u8 angle (1/256 turn); reset outward on the home hill, randomly turned by up to `heading_turn` each tick off-hill, and re-anchored after a random-gate move. Default `heading_beta=0` (off) |
+| `fresh` | Avoid own HOME as an explored-ground signal for bare-ground SEARCHING: `fresh=max(0.1, exp(−fresh_k·HOME))` unless `HOME≥0.9` (hill beacon). Default `fresh_k=0` (off) |
 
 Edge cases: local trail contrast lets a directional saturated trail override nest bias, while a saturated uniform patch retains half nest guidance and cannot reduce navigation to pure heading/noise. Bare ground keeps full nest guidance. FLEEING uses full confidence; SEARCHING is unaffected by `nav`; dead colony or zero displacement yields neutral `nav`; saturated uniform trails still suppress random/noise-damped deviation as specified.
 
@@ -506,7 +510,7 @@ One JSON file (`configs/default.json`) with sections `world`, `time`, `pheromone
 
 **`pheromone` keys (defaults):** `decay` = `[ρ_HOME, ρ_FOOD, ρ_DANGER]` in `[0,1]` (`[0.0015, 0.001, 0.015]`), `decay_scale` `[0,10]` (1.0), `diffusion` `[0,0.2]` (0.03), `cutoff` `[0,1]` (0.001), `hit_alarm` `[0,1]` (0.4), `death_alarm` `[0,1]` (0.5), `hazard_alarm` `[0,1]` (0.3), `home_beacon` `[0,1]` (1.0), `food_density_ref` `>0` (50), `epsilon` `>0` (0.05), `grad_beta` `[0,8]` (2.0), `tau_cap` `(0,1]` (1.0, soft cap for HOME/FOOD; DANGER always hard-capped at `P_MAX`). Semantics and alarm/deposit behaviour: §4, §5.4. Runtime-tunable subset: §9.3.
 
-**`movement` keys (defaults):** `nav_min` `>0` (0.3), `nav_max` `>=nav_min` (2.0), `noise_tau_ref` `>0` (0.3). Runtime-only scales `nav_scale` `[0,4]` (1.0) and `noise_damp_scale` `[0,2]` (1.0) are set via `set_param`, not JSON. Semantics: §5.4. Per-species navigation/noise/lost keys: `nav_beta` `>=0` (1.5), `noise_damp` `[0,1]` (0.8), `lost_mult` `>=0` (1.0; Nomad 2.0; `0` disables lost behavior for parity/debug), resolved per `[species][caste]` (§5.2). Per-species memory/goal/erase keys: `p_fid` `[0,1]` (0.7), `goal_beta` `>=0` (2.0), `goal_random_move_frac` `[0,1]` (1/3), `explore_ticks` `[0,255]` (40), `food_erase_factor` `[0,1]` (0.3), `food_erase_tau` `[0,1]` (0.1), `food_erase_delta` `[0,1]` (0.02), `deposit_home_while_searching` bool (true).
+**`movement` keys (defaults):** `nav_min` `>0` (0.3), `nav_max` `>=nav_min` (2.0), `noise_tau_ref` `>0` (0.3). Runtime-only scales `nav_scale` `[0,4]` (1.0) and `noise_damp_scale` `[0,2]` (1.0) are set via `set_param`, not JSON. Semantics: §5.4. Per-species navigation/noise/lost keys: `nav_beta` `>=0` (1.5), `noise_damp` `[0,1]` (0.8), `lost_mult` `>=0` (1.0; Nomad 2.0; `0` disables lost behavior for parity/debug), resolved per `[species][caste]` (§5.2). Per-species memory/goal/erase keys: `p_fid` `[0,1]` (0.7), `goal_beta` `>=0` (2.0), `goal_random_move_frac` `[0,1]` (1/3), `explore_ticks` `[0,255]` (40), `food_erase_factor` `[0,1]` (0.3), `food_erase_tau` `[0,1]` (0.1), `food_erase_delta` `[0,1]` (0.02), `deposit_home_while_searching` bool (true). Per-species exploration keys (defaults keep legacy movement): `out_beta` `>=0` (0), `fresh_k` `>=0` (0), `heading_beta` `>=0` (0), `heading_turn` `[0,128]` (16).
 
 ## 12. Repository, build, conventions
 

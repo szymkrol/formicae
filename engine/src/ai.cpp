@@ -368,10 +368,13 @@ void move_ant(Engine &e, int slot, const ResolvedStats &st) {
             }
             float fresh = 1.0f;
             if (exploring && st.fresh_k > 0.0f) {
-                const float home_p =
-                    g.pher_at(a.species, static_cast<int>(Channel::Home), cell);
-                if (home_p < 0.9f)
+                // Ignore HOME only on the ant's own hill beacon. Saturated HOME elsewhere is
+                // still strongly explored ground and must remain unattractive.
+                if (!on_friendly_hill(e, a, cell)) {
+                    const float home_p =
+                        g.pher_at(a.species, static_cast<int>(Channel::Home), cell);
                     fresh = std::max(0.1f, std::exp(-st.fresh_k * home_p));
+                }
             }
             weights[k] *= nav[dir] * goal[dir] * out[dir] * head[dir] * fresh;
             total += weights[k];

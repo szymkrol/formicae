@@ -860,21 +860,33 @@ void test_out_beta_increases_nest_distance() {
 }
 
 void test_fresh_k_avoids_home_pheromone() {
-    Config cfg = test_config();
-    cfg.sim_seed = 19;
-    cfg.species[0].stats.random_move_prob = 0.0f;
-    cfg.species[0].stats.forward_bonus = 1.0f;
-    cfg.species[0].stats.fresh_k = 6.0f;
-    cfg.species[0].stats.deposit_home_while_searching = false;
-    cfg.pheromone.grad_beta = 0.0f;
-    Engine e(cfg);
-    e.initialize(test_map());
-    const int slot = spawn(e, 8, 8);
-    // Mark east as explored; west is fresh.
-    e.deposit(0, Channel::Home, e.grid().idx(9, 8), 0.8f);
-    e.ants()[slot].last_dir = static_cast<int8_t>(Dir::None);
-    ant_update(e, slot);
-    assert(!(e.ants()[slot].x == 9 && e.ants()[slot].y == 8));
+    int baseline_east = 0;
+    int fresh_east = 0;
+    for (uint64_t seed = 1; seed <= 64; ++seed) {
+        Config cfg = test_config();
+        cfg.sim_seed = seed;
+        cfg.species[0].stats.random_move_prob = 0.0f;
+        cfg.species[0].stats.forward_bonus = 1.0f;
+        cfg.species[0].stats.deposit_home_while_searching = false;
+        cfg.pheromone.grad_beta = 0.0f;
+
+        auto moved_east = [&](float fresh_k) {
+            cfg.species[0].stats.fresh_k = fresh_k;
+            Engine e(cfg);
+            e.initialize(test_map());
+            const int slot = spawn(e, 8, 8);
+            block(e, 8, 7);
+            block(e, 8, 9);
+            // Saturated HOME outside every hill must still count as explored.
+            e.deposit(0, Channel::Home, e.grid().idx(9, 8), 1.0f);
+            e.ants()[slot].last_dir = static_cast<int8_t>(Dir::None);
+            ant_update(e, slot);
+            return e.ants()[slot].x == 9;
+        };
+        baseline_east += moved_east(0.0f) ? 1 : 0;
+        fresh_east += moved_east(8.0f) ? 1 : 0;
+    }
+    assert(fresh_east < baseline_east);
 }
 
 void test_heading_beta_prefers_straight() {

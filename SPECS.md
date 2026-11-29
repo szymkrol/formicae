@@ -233,7 +233,7 @@ w = (\varepsilon + \tau)^{\alpha} \cdot h \cdot g \cdot \mathrm{grad} \cdot \mat
 | `goal` | Goal-mode alignment when remembering food (§5.4 goal mode); else 1 |
 | `out` | Outward nest bias for bare-ground SEARCHING: `out[d]=clamp(1−out_beta·(1−s)·align_nav[d], nav_min, nav_max)`. Active only when SEARCHING, empty, not goal/lost, and `s<1` (`tau_max < noise_tau_ref`). Default `out_beta=0` (off) |
 | `head` | Persistent heading for bare-ground SEARCHING: `head[d]=clamp(1+heading_beta·cos(dir−heading), 0.2, 3)`. `heading` is a u8 angle (1/256 turn); reset outward on the home hill, randomly turned by up to `heading_turn` each tick off-hill, and re-anchored after a random-gate move. Default `heading_beta=0` (off) |
-| `fresh` | Avoid own HOME as an explored-ground signal for bare-ground SEARCHING: `fresh=max(0.1, exp(−fresh_k·HOME))` unless `HOME≥0.9` (hill beacon). Default `fresh_k=0` (off) |
+| `fresh` | Avoid own HOME as an explored-ground signal for bare-ground SEARCHING: `fresh=max(0.1, exp(−fresh_k·HOME))`. Cells in the ant's own hill footprint are exempt so its HOME beacon does not trap ants; saturated HOME outside the hill is still avoided. Default `fresh_k=0` (off) |
 
 Edge cases: local trail contrast lets a directional saturated trail override nest bias, while a saturated uniform patch retains half nest guidance and cannot reduce navigation to pure heading/noise. Bare ground keeps full nest guidance. FLEEING uses full confidence; SEARCHING is unaffected by `nav`; dead colony or zero displacement yields neutral `nav`; saturated uniform trails still suppress random/noise-damped deviation as specified.
 

@@ -331,8 +331,10 @@ class Simulation:
                                 )
                             fresh_k = float(cfg.get("fresh_k", 0.0))
                             if fresh_k > 0.0:
-                                home_p = float(self._pher[sp, 0, ny, nx])
-                                if home_p < 0.9:
+                                # Hill beacons are exempt; saturated HOME elsewhere remains
+                                # a strong signal that this ground was already explored.
+                                if not self._on_friendly_hill(colony_idx, sp, nx, ny):
+                                    home_p = float(self._pher[sp, 0, ny, nx])
                                     wgt *= max(0.1, float(np.exp(-fresh_k * home_p)))
                             heading_beta = float(cfg.get("heading_beta", 0.0))
                             if heading_beta > 0.0:

@@ -126,6 +126,10 @@ void Config::validate() const {
         finite(path + ".danger_k_home", s.danger_k_home);
         within(path + ".orphan_loss", s.orphan_loss, 0, 1);
         at_least(path + ".lost_mult", s.lost_mult, 0);
+        at_least(path + ".out_beta", s.out_beta, 0);
+        at_least(path + ".fresh_k", s.fresh_k, 0);
+        at_least(path + ".heading_beta", s.heading_beta, 0);
+        within(path + ".heading_turn", s.heading_turn, 0, 128);
 
         float ratio_total = 0.0f;
         for (int c = 0; c < MAX_CASTES; ++c) {

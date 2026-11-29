@@ -24,7 +24,7 @@ namespace formicae {
 namespace {
 
 constexpr char MAGIC[4] = {'A', 'N', 'T', 'S'};
-constexpr uint32_t FORMAT_VERSION = 2;
+constexpr uint32_t FORMAT_VERSION = 3;
 
 class Writer {
   public:
@@ -195,6 +195,10 @@ template <class Ar, class T> void fields_stats(Ar &ar, T &s) {
     ar(s.food_erase_tau);
     ar(s.food_erase_delta);
     ar(s.deposit_home_while_searching);
+    ar(s.out_beta);
+    ar(s.fresh_k);
+    ar(s.heading_beta);
+    ar(s.heading_turn);
     ar(s.damage);
     ar(s.armor);
     ar(s.accuracy);

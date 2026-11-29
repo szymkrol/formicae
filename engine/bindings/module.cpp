@@ -125,6 +125,10 @@ SpeciesStats stats_from_dict(const Section &s) {
     OPT(food_erase_delta);
     OPT(deposit_home_while_searching);
     OPT(lost_mult);
+    OPT(out_beta);
+    OPT(fresh_k);
+    OPT(heading_beta);
+    OPT(heading_turn);
 #undef OPT
     return st;
 }
@@ -200,7 +204,8 @@ Config config_from_dict(const py::dict &d) {
                          "orphan_loss",    "lost_mult",      "p_fid",
                          "goal_beta",      "goal_random_move_frac", "explore_ticks",
                          "food_erase_factor", "food_erase_tau", "food_erase_delta",
-                         "deposit_home_while_searching", "caste_ratio"});
+                         "deposit_home_while_searching", "out_beta", "fresh_k",
+                         "heading_beta", "heading_turn", "caste_ratio"});
         SpeciesDef def;
         s.get("name", def.name);
         def.stats = stats_from_dict(s);
@@ -567,7 +572,7 @@ PYBIND11_MODULE(formicae, m) {
 
     // NumPy dtypes of the exposed records; the layouts must match python/formicae_ui/types.py.
     PYBIND11_NUMPY_DTYPE(Ant, id, age, x, y, colony, trail_age, species, caste, state, last_dir,
-                         timer, explore_timer, fidelity_fail, pad, health, carried_volume,
+                         timer, explore_timer, fidelity_fail, heading, health, carried_volume,
                          carried_density, move_acc, food_x, food_y);
     PYBIND11_NUMPY_DTYPE(ColonyRecord, stored_energy, health, max_health, population, x, y, species,
                          alive, pad);

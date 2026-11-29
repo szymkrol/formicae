@@ -243,7 +243,7 @@ int Engine::spawn_ant(int colony, int caste, int cell) {
     a.health = species_table_.get(a.species, a.caste).max_health;
     a.explore_timer = 0;
     a.fidelity_fail = 0;
-    a.pad = 0;
+    a.heading = 0;
     a.food_x = -1;
     a.food_y = -1;
     grid_.occupancy[cell] = slot;

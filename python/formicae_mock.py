@@ -313,6 +313,34 @@ class Simulation:
                             hx, hy = cx - x, cy - y
                             hd = (hx * hx + hy * hy) ** 0.5 or 1.0
                             wgt *= 1.0 + 0.8 * ((hx * dx + hy * dy) / hd)
+                        exploring = (
+                            searching
+                            and a["carried_volume"] <= 0
+                            and not goal_mode
+                            and int(a["explore_timer"]) == 0
+                        )
+                        if exploring:
+                            out_beta = float(cfg.get("out_beta", 0.0))
+                            if out_beta > 0.0:
+                                hx, hy = cx - x, cy - y
+                                hd = (hx * hx + hy * hy) ** 0.5 or 1.0
+                                # Prefer steps away from the nest.
+                                wgt *= max(
+                                    0.3,
+                                    min(2.0, 1.0 - out_beta * ((hx * dx + hy * dy) / hd)),
+                                )
+                            fresh_k = float(cfg.get("fresh_k", 0.0))
+                            if fresh_k > 0.0:
+                                home_p = float(self._pher[sp, 0, ny, nx])
+                                if home_p < 0.9:
+                                    wgt *= max(0.1, float(np.exp(-fresh_k * home_p)))
+                            heading_beta = float(cfg.get("heading_beta", 0.0))
+                            if heading_beta > 0.0:
+                                # Prefer continuing the ant's last step when set.
+                                last = int(a["last_dir"])
+                                dir_of = {(0, -1): 0, (1, 0): 1, (0, 1): 2, (-1, 0): 3}
+                                if last >= 0 and dir_of.get((dx, dy)) == last:
+                                    wgt *= 1.0 + heading_beta
                         weights.append(max(0.001, wgt))
                     weights = np.array(weights, dtype=np.float64)
                     weights /= weights.sum()

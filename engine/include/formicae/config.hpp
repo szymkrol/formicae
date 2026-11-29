@@ -44,6 +44,11 @@ struct SpeciesStats {
     float food_erase_tau = 0.1f;
     float food_erase_delta = 0.02f;
     bool deposit_home_while_searching = true;
+    // Exploration (SEARCHING, bare ground). Defaults 0 keep legacy movement bit-identical.
+    float out_beta = 0.0f;       // push away from nest
+    float fresh_k = 0.0f;        // avoid own HOME pheromone
+    float heading_beta = 0.0f;   // persistent heading strength
+    int heading_turn = 16;       // max random turn per tick, units of 1/256 of a circle
     // combat
     float damage = 2;
     float armor = 0;

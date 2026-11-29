@@ -103,6 +103,10 @@ SPECIES_KEYS = {
     "food_erase_tau",
     "food_erase_delta",
     "deposit_home_while_searching",
+    "out_beta",
+    "fresh_k",
+    "heading_beta",
+    "heading_turn",
     "caste_ratio",
 }
 CASTE_KEYS = {
@@ -139,6 +143,10 @@ SPECIES_RANGES = {
     "food_erase_factor": (0, 1, False),
     "food_erase_tau": (0, 1, False),
     "food_erase_delta": (0, 1, False),
+    "out_beta": (0, None, False),
+    "fresh_k": (0, None, False),
+    "heading_beta": (0, None, False),
+    "heading_turn": (0, 128, True),
     "damage": (0, None, False),
     "armor": (0, None, False),
     "accuracy": (0, 1, False),

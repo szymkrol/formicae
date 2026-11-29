@@ -41,7 +41,7 @@ ANT_DTYPE = np.dtype(
     {
         "names": [
             "id", "age", "x", "y", "colony", "trail_age", "species", "caste", "state",
-            "last_dir", "timer", "explore_timer", "fidelity_fail", "pad", "health",
+            "last_dir", "timer", "explore_timer", "fidelity_fail", "heading", "health",
             "carried_volume", "carried_density", "move_acc", "food_x", "food_y",
         ],
         "formats": [

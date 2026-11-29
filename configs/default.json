@@ -170,9 +170,8 @@
       "food_erase_factor": 0.3,
       "food_erase_tau": 0.1,
       "food_erase_delta": 0.02,
-      "deposit_home_while_searching": true,
+      "deposit_home_while_searching": false,
       "out_beta": 1.2,
-      "fresh_k": 1.5,
       "heading_beta": 1.5,
       "heading_turn": 12
     },
@@ -244,9 +243,8 @@
       "food_erase_factor": 0.3,
       "food_erase_tau": 0.1,
       "food_erase_delta": 0.02,
-      "deposit_home_while_searching": true,
+      "deposit_home_while_searching": false,
       "out_beta": 0.8,
-      "fresh_k": 1.0,
       "heading_beta": 1.0,
       "heading_turn": 10
     },
@@ -318,9 +316,8 @@
       "food_erase_factor": 0.3,
       "food_erase_tau": 0.1,
       "food_erase_delta": 0.02,
-      "deposit_home_while_searching": true,
+      "deposit_home_while_searching": false,
       "out_beta": 1.0,
-      "fresh_k": 1.2,
       "heading_beta": 2.0,
       "heading_turn": 16
     }

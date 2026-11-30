@@ -20,7 +20,7 @@ struct Ant {
   uint8_t timer;             //  20  remaining flee ticks
   uint8_t explore_timer;     //  21  ticks remaining ignoring FOOD after failed/erased visit
   uint8_t fidelity_fail;     //  22  reserved counter for failed remembered visits
-  uint8_t pad;               //  23  zeroed/reserved
+  uint8_t heading;           //  23  persistent heading in 1/256 turns (0 when unused)
   float health;              //  24
   float carried_volume;      //  28
   float carried_density;     //  32

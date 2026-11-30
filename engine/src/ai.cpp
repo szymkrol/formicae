@@ -16,6 +16,21 @@ namespace {
 
 constexpr float kGradMin = 0.5f;
 constexpr float kGradMax = 2.0f;
+// N, E, S, W as 1/256 of a turn (0 = north, increasing clockwise).
+constexpr uint8_t kDirHeading[4] = {0, 64, 128, 192};
+constexpr float kTwoPi = 6.283185307179586f;
+
+uint8_t angle_u8(float dx, float dy) {
+    // atan2(dx, -dy): north (0,-1) -> 0, east (1,0) -> +pi/2.
+    const float turns = std::atan2(dx, -dy) / kTwoPi;
+    const int raw = static_cast<int>(std::lround(turns * 256.0f));
+    return static_cast<uint8_t>((raw % 256 + 256) % 256);
+}
+
+float heading_align(uint8_t heading, int dir) {
+    const int delta = static_cast<int>(kDirHeading[dir]) - static_cast<int>(heading);
+    return std::cos(kTwoPi * static_cast<float>(delta) / 256.0f);
+}
 
 bool on_friendly_hill(const Engine &e, const Ant &a, int cell) {
     const int hill = e.grid().hill_at(cell);
@@ -240,27 +255,56 @@ void move_ant(Engine &e, int slot, const ResolvedStats &st) {
     const float p_rnd = st.random_move_prob * (1.0f - damp_eff * s_trail) *
                          (goal_mode ? std::clamp(st.goal_random_move_frac, 0.0f, 1.0f) : 1.0f);
     const float r = e.rng().next_float();
+    // Bare-ground exploration: SEARCHING ants with a weak FOOD trail.
+    const bool exploring = searching && a.carried_volume <= 0.0f && !goal_mode && !lost_searching &&
+                           s_trail < 1.0f;
+
+    std::array<float, 4> nest_align{0.0f, 0.0f, 0.0f, 0.0f};
+    bool have_nest_align = false;
+    if (e.colonies()[a.colony].alive) {
+        const ColonyRecord &home = e.colonies()[a.colony];
+        const float hx = static_cast<float>(home.x - a.x);
+        const float hy = static_cast<float>(home.y - a.y);
+        const float d2 = hx * hx + hy * hy;
+        if (d2 > 0.0f) {
+            const float inv = 1.0f / std::sqrt(d2);
+            nest_align = {-hy * inv, hx * inv, hy * inv, -hx * inv};
+            have_nest_align = true;
+        }
+    }
+
+    if (exploring && st.heading_beta > 0.0f) {
+        if (on_friendly_hill(e, a, from)) {
+            if (have_nest_align) {
+                const ColonyRecord &home = e.colonies()[a.colony];
+                a.heading = angle_u8(static_cast<float>(a.x - home.x),
+                                     static_cast<float>(a.y - home.y));
+            } else if (a.last_dir >= 0) {
+                a.heading = kDirHeading[a.last_dir];
+            } else {
+                a.heading = static_cast<uint8_t>(e.rng().next_int(256));
+            }
+        } else if (st.heading_turn > 0) {
+            const int span = 2 * st.heading_turn + 1;
+            const int delta = e.rng().next_int(span) - st.heading_turn;
+            a.heading = static_cast<uint8_t>((static_cast<int>(a.heading) + delta) & 255);
+        }
+    }
 
     int choice = 0;
+    bool used_random = false;
     if (r < p_rnd) {
         choice = e.rng().next_int(count);
+        used_random = true;
     } else {
         std::array<float, 4> nav{1.0f, 1.0f, 1.0f, 1.0f};
         const bool use_nav = fleeing || returning || lost_searching;
         const float beta_eff = st.nav_beta * mv.nav_scale;
-        if (use_nav && !goal_mode && beta_eff > 0.0f && e.colonies()[a.colony].alive) {
-            const ColonyRecord &home = e.colonies()[a.colony];
-            const float hx = static_cast<float>(home.x - a.x);
-            const float hy = static_cast<float>(home.y - a.y);
-            const float d2 = hx * hx + hy * hy;
-            if (d2 > 0.0f) {
-                const float inv = 1.0f / std::sqrt(d2);
-                const std::array<float, 4> align{-hy * inv, hx * inv, hy * inv, -hx * inv};
-                const float conf = (fleeing || returning || lost_searching) ? 1.0f : 0.0f;
-                const float k = beta_eff * conf * nav_confidence;
-                for (int dir = 0; dir < 4; ++dir)
-                    nav[dir] = std::clamp(1.0f + k * align[dir], mv.nav_min, mv.nav_max);
-            }
+        if (use_nav && !goal_mode && beta_eff > 0.0f && have_nest_align) {
+            const float conf = 1.0f;
+            const float k = beta_eff * conf * nav_confidence;
+            for (int dir = 0; dir < 4; ++dir)
+                nav[dir] = std::clamp(1.0f + k * nest_align[dir], mv.nav_min, mv.nav_max);
         }
 
         std::array<float, 4> goal{1.0f, 1.0f, 1.0f, 1.0f};
@@ -276,6 +320,20 @@ void move_ant(Engine &e, int slot, const ResolvedStats &st) {
             }
         }
 
+        std::array<float, 4> out{1.0f, 1.0f, 1.0f, 1.0f};
+        if (exploring && st.out_beta > 0.0f && have_nest_align) {
+            const float k = st.out_beta * (1.0f - s_trail);
+            for (int dir = 0; dir < 4; ++dir)
+                out[dir] = std::clamp(1.0f - k * nest_align[dir], mv.nav_min, mv.nav_max);
+        }
+
+        std::array<float, 4> head{1.0f, 1.0f, 1.0f, 1.0f};
+        if (exploring && st.heading_beta > 0.0f) {
+            for (int dir = 0; dir < 4; ++dir)
+                head[dir] =
+                    std::clamp(1.0f + st.heading_beta * heading_align(a.heading, dir), 0.2f, 3.0f);
+        }
+
         const float danger_k = g.pher_at(a.species, static_cast<int>(Channel::Home), from) >= 0.9f
                                    ? st.danger_k_home
                                    : st.danger_k;
@@ -287,7 +345,8 @@ void move_ant(Engine &e, int slot, const ResolvedStats &st) {
                 continue;
             const float pher = (ignore_food_pher && channel == Channel::Food)
                                    ? 0.0f
-                                   : g.pher_at(a.species, static_cast<int>(channel), neighbors.cell[dir]);
+                                   : g.pher_at(a.species, static_cast<int>(channel),
+                                               neighbors.cell[dir]);
             weights[k] = static_cast<double>(e.config().pheromone.epsilon) + pher;
             largest_trail = std::max(largest_trail, weights[k]);
         }
@@ -297,17 +356,27 @@ void move_ant(Engine &e, int slot, const ResolvedStats &st) {
                 continue;
             const int dir = directions[k];
             const int cell = neighbors.cell[dir];
-            const float heading = dir == a.last_dir ? st.forward_bonus : 1.0f;
+            const float fwd = dir == a.last_dir ? st.forward_bonus : 1.0f;
             const float alarm = g.pher_at(a.species, static_cast<int>(Channel::Danger), cell);
             const float danger = fleeing ? 1.0f : std::clamp(1.0f - danger_k * alarm, 0.05f, 3.0f);
             // Divide out a common factor so even large alpha values retain a nonzero total.
-            weights[k] = std::pow(weights[k] / largest_trail, st.alpha) * heading * danger;
+            weights[k] = std::pow(weights[k] / largest_trail, st.alpha) * fwd * danger;
             if (pp.grad_beta > 0.0f && !(ignore_food_pher && channel == Channel::Food)) {
                 const float align_g = nx * DX[dir] + ny * DY[dir];
                 const float grad = std::clamp(1.0f + pp.grad_beta * align_g, kGradMin, kGradMax);
                 weights[k] *= grad;
             }
-            weights[k] *= nav[dir] * goal[dir];
+            float fresh = 1.0f;
+            if (exploring && st.fresh_k > 0.0f) {
+                // Ignore HOME only on the ant's own hill beacon. Saturated HOME elsewhere is
+                // still strongly explored ground and must remain unattractive.
+                if (!on_friendly_hill(e, a, cell)) {
+                    const float home_p =
+                        g.pher_at(a.species, static_cast<int>(Channel::Home), cell);
+                    fresh = std::max(0.1f, std::exp(-st.fresh_k * home_p));
+                }
+            }
+            weights[k] *= nav[dir] * goal[dir] * out[dir] * head[dir] * fresh;
             total += weights[k];
         }
         double roll = e.rng().next_float() * total;
@@ -333,6 +402,8 @@ void move_ant(Engine &e, int slot, const ResolvedStats &st) {
     a.x = static_cast<int16_t>(g.x_of(to));
     a.y = static_cast<int16_t>(g.y_of(to));
     a.last_dir = static_cast<int8_t>(dir);
+    if (exploring && st.heading_beta > 0.0f && used_random)
+        a.heading = kDirHeading[dir];
     finish_step(e, a, st, to);
 }
 

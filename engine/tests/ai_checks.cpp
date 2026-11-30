@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 
 #ifdef _MSC_VER
 #include <crtdbg.h>
@@ -795,6 +796,137 @@ void test_lost_mult_zero_regression_simple() {
     assert(e.ants()[slot].state == static_cast<uint8_t>(AntState::Searching));
 }
 
+double mean_nest_distance(const Engine &e, int nest_x, int nest_y) {
+    double sum = 0.0;
+    int n = 0;
+    for (const Ant &a : e.ants()) {
+        if (!is_alive(a))
+            continue;
+        sum += std::hypot(static_cast<double>(a.x - nest_x), static_cast<double>(a.y - nest_y));
+        ++n;
+    }
+    return n ? sum / n : 0.0;
+}
+
+void test_exploration_keys_off_leave_movement_untouched() {
+    // With all exploration strengths at 0 the heading never draws from the RNG, so
+    // heading_turn must not change any ant byte (legacy movement stays bit-identical).
+    auto run = [](int heading_turn) {
+        Config cfg = test_config();
+        cfg.sim_seed = 42;
+        cfg.species[0].stats.random_move_prob = 0.3f;
+        cfg.species[0].stats.heading_turn = heading_turn;
+        auto e = std::make_unique<Engine>(cfg);
+        e->initialize(test_map());
+        for (int i = 0; i < 8; ++i)
+            spawn(*e, 4 + (i % 4), 4 + (i / 4));
+        for (int t = 0; t < 200; ++t)
+            e->step();
+        return e;
+    };
+    const auto a = run(16);
+    const auto b = run(128);
+    assert(a->ants().size() == b->ants().size());
+    assert(std::memcmp(a->ants().data(), b->ants().data(), a->ants().size() * sizeof(Ant)) ==
+           0);
+    for (const Ant &ant : a->ants())
+        assert(ant.heading == 0);
+}
+
+void test_out_beta_increases_nest_distance() {
+    Config cfg = test_config();
+    cfg.sim_seed = 11;
+    cfg.species[0].stats.forward_bonus = 1.0f;
+    cfg.species[0].stats.random_move_prob = 0.0f;
+    cfg.species[0].stats.deposit_home_while_searching = false;
+    Engine base(cfg);
+    base.initialize(test_map());
+    // Spawn around colony 0 at (2,2) without stacking on one cell.
+    const int spots[][2] = {{3, 2}, {2, 3}, {3, 3}, {4, 2}, {2, 4}, {4, 3},
+                            {3, 4}, {4, 4}, {5, 2}, {2, 5}, {5, 3}, {3, 5}};
+    for (const auto &p : spots)
+        spawn(base, p[0], p[1]);
+    for (int t = 0; t < 400; ++t)
+        base.step();
+    const double d0 = mean_nest_distance(base, 2, 2);
+
+    cfg.species[0].stats.out_beta = 2.0f;
+    Engine out(cfg);
+    out.initialize(test_map());
+    for (const auto &p : spots)
+        spawn(out, p[0], p[1]);
+    for (int t = 0; t < 400; ++t)
+        out.step();
+    const double d1 = mean_nest_distance(out, 2, 2);
+    assert(d1 > d0);
+}
+
+void test_fresh_k_avoids_home_pheromone() {
+    int baseline_east = 0;
+    int fresh_east = 0;
+    for (uint64_t seed = 1; seed <= 64; ++seed) {
+        Config cfg = test_config();
+        cfg.sim_seed = seed;
+        cfg.species[0].stats.random_move_prob = 0.0f;
+        cfg.species[0].stats.forward_bonus = 1.0f;
+        cfg.species[0].stats.deposit_home_while_searching = false;
+        cfg.pheromone.grad_beta = 0.0f;
+
+        auto moved_east = [&](float fresh_k) {
+            cfg.species[0].stats.fresh_k = fresh_k;
+            Engine e(cfg);
+            e.initialize(test_map());
+            const int slot = spawn(e, 8, 8);
+            block(e, 8, 7);
+            block(e, 8, 9);
+            // Saturated HOME outside every hill must still count as explored.
+            e.deposit(0, Channel::Home, e.grid().idx(9, 8), 1.0f);
+            e.ants()[slot].last_dir = static_cast<int8_t>(Dir::None);
+            ant_update(e, slot);
+            return e.ants()[slot].x == 9;
+        };
+        baseline_east += moved_east(0.0f) ? 1 : 0;
+        fresh_east += moved_east(8.0f) ? 1 : 0;
+    }
+    assert(fresh_east < baseline_east);
+}
+
+void test_heading_beta_prefers_straight() {
+    Config cfg = test_config();
+    cfg.sim_seed = 7;
+    cfg.species[0].stats.random_move_prob = 0.0f;
+    cfg.species[0].stats.forward_bonus = 1.0f;
+    cfg.species[0].stats.heading_beta = 0.0f;
+    cfg.species[0].stats.heading_turn = 0;
+    Engine base(cfg);
+    base.initialize(test_map());
+    const int s0 = spawn(base, 8, 8);
+    base.ants()[s0].last_dir = static_cast<int8_t>(Dir::E);
+    base.ants()[s0].heading = 64; // east
+    int straight0 = 0;
+    for (int t = 0; t < 40; ++t) {
+        const int8_t before = base.ants()[s0].last_dir;
+        ant_update(base, s0);
+        if (base.ants()[s0].last_dir == before)
+            ++straight0;
+    }
+
+    cfg.species[0].stats.heading_beta = 4.0f;
+    Engine head(cfg);
+    head.initialize(test_map());
+    const int s1 = spawn(head, 8, 8);
+    head.ants()[s1].last_dir = static_cast<int8_t>(Dir::E);
+    head.ants()[s1].heading = 64;
+    int straight1 = 0;
+    for (int t = 0; t < 40; ++t) {
+        const int8_t before = head.ants()[s1].last_dir;
+        ant_update(head, s1);
+        if (head.ants()[s1].last_dir == before)
+            ++straight1;
+    }
+    assert(straight1 >= straight0);
+}
+
 int main() {
 #ifdef _MSC_VER
     // Report assertion failures to CTest instead of opening an unattended Windows dialog.
@@ -822,5 +954,9 @@ int main() {
     test_lost_mult_zero_regression_simple();
     test_food_memory_persists_after_delivery();
     test_foraging_pipeline_and_determinism();
+    test_exploration_keys_off_leave_movement_untouched();
+    test_out_beta_increases_nest_distance();
+    test_fresh_k_avoids_home_pheromone();
+    test_heading_beta_prefers_straight();
     std::puts("ai_checks: OK");
 }

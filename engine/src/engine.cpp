@@ -2,6 +2,7 @@
 #include "formicae/engine.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "formicae/ai.hpp"
@@ -14,8 +15,9 @@ namespace formicae {
 void Metrics::resize(int species) {
     for (auto *v : {&population, &births, &kills, &deaths_combat, &deaths_hazard, &deaths_age,
                     &deaths_orphan, &deaths_starvation, &colonies_alive, &deliveries,
-                    &return_steps_sum, &colonies_founded})
+                    &return_steps_sum, &colonies_founded, &colonies_rebuilt})
         v->assign(species, 0);
+    terrain_changes = 0;
     population_caste.assign(static_cast<size_t>(species) * MAX_CASTES, 0);
 }
 
@@ -45,6 +47,13 @@ void Engine::initialize(const MapData &map) {
     } else {
         grid_.traffic.clear();
         grid_.combat.clear();
+    }
+    if (cfg_.paths.path_wear > 0.0f) {
+        grid_.wear.assign(grid_.cells(), 0.0f);
+        grid_.natural_terrain = map.terrain;
+    } else {
+        grid_.wear.clear();
+        grid_.natural_terrain.clear();
     }
     build_derived_layers();
 
@@ -138,6 +147,7 @@ uint64_t Engine::step(int n) {
         ant_phase();        // 3
         cleanup_dead();     // 4
         pheromone_update(); // 5
+        path_update();      // 5b
         update_metrics();   // 6
         ++tick_;
     }
@@ -148,6 +158,8 @@ void Engine::colony_phase() {
     for (int c = 0; c < static_cast<int>(colonies_.size()); ++c)
         if (colonies_[c].alive)
             colony_update(*this, c);
+        else
+            ruin_update(*this, c);
 }
 
 void Engine::ant_phase() {
@@ -280,6 +292,79 @@ int Engine::add_colony(int x, int y, int species, double energy) {
             }
     metrics_.colonies_founded[species] += 1;
     return idx;
+}
+
+void Engine::revive_colony(int colony) {
+    ColonyRecord &c = colonies_[colony];
+    ColonyExtra &x = colony_extra_[colony];
+    c.alive = 1;
+    c.starving = 0;
+    c.health = c.max_health = cfg_.colony.max_health;
+    c.hill_radius = static_cast<uint8_t>(cfg_.colony.hill_radius);
+    c.stored_energy = 0.0;
+    const int r = cfg_.colony.hill_radius;
+    for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx) {
+            if (!grid_.in_bounds(c.x + dx, c.y + dy))
+                continue;
+            const int cell = grid_.idx(c.x + dx, c.y + dy);
+            if (grid_.hill_id[cell] != NO_HILL || !grid_.is_passable(cell))
+                continue;
+            grid_.hill_id[cell] = static_cast<int16_t>(colony);
+            // Survivors reclaim whatever loot is still lying on their old hill.
+            c.stored_energy +=
+                static_cast<double>(grid_.food_volume[cell]) * grid_.food_density[cell];
+            grid_.food_volume[cell] = 0.0f;
+            grid_.food_density[cell] = 0.0f;
+        }
+    x.spawn_cooldown = 0;
+    x.recent_combat_losses = 0.0f;
+    x.recent_income = x.recent_upkeep = 0.0;
+    x.rebuild_timer = 0;
+    metrics_.colonies_alive[c.species] += 1;
+    metrics_.colonies_rebuilt[c.species] += 1;
+}
+
+void Engine::apply_terrain(int cell, Terrain t) {
+    const TerrainDef &def = cfg_.terrain[static_cast<int>(t)];
+    grid_.terrain[cell] = static_cast<uint8_t>(t);
+    grid_.move_cost[cell] = def.move_cost;
+    grid_.evap_mod[cell] = def.evap_mod;
+    grid_.hazard[cell] = def.hazard_damage;
+    grid_.passable[cell] = def.passable ? 1 : 0;
+    for (int c = 0; c < NUM_CHANNELS; ++c) {
+        const float f = 1.0f - cfg_.pheromone.decay[c] * cfg_.pheromone.decay_scale * def.evap_mod;
+        decay_factors_[c][cell] = f < 0.0f ? 0.0f : f;
+    }
+}
+
+void Engine::path_update() {
+    // Wear decays and terrain changes every kPathInterval ticks; the decay factor is the one of
+    // kPathInterval ticks at half-life path_wear_halflife.
+    constexpr int kPathInterval = 50;
+    if (grid_.wear.empty() || (tick_ + 1) % kPathInterval != 0)
+        return;
+    const PathParams &pp = cfg_.paths;
+    const float keep = std::exp2(-static_cast<float>(kPathInterval) / pp.path_wear_halflife);
+    const auto path = static_cast<uint8_t>(Terrain::Path);
+    const int n = grid_.cells();
+    for (int i = 0; i < n; ++i) {
+        float &w = grid_.wear[i];
+        w *= keep;
+        const uint8_t t = grid_.terrain[i];
+        if (t == path) {
+            if (grid_.natural_terrain[i] != path && w < pp.path_overgrow) {
+                apply_terrain(i, static_cast<Terrain>(grid_.natural_terrain[i]));
+                ++metrics_.terrain_changes;
+            }
+        } else if (w >= pp.path_wear && grid_.hill_id[i] == NO_HILL &&
+                   (t == static_cast<uint8_t>(Terrain::Grass) ||
+                    t == static_cast<uint8_t>(Terrain::Sand) ||
+                    t == static_cast<uint8_t>(Terrain::Mud))) {
+            apply_terrain(i, Terrain::Path);
+            ++metrics_.terrain_changes;
+        }
+    }
 }
 
 void Engine::reassign_ant(int slot, int colony) {

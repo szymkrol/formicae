@@ -149,6 +149,7 @@ void move_founder(Engine& e, int slot) {
   a.y = static_cast<int16_t>(g.y_of(to));
   a.last_dir = static_cast<int8_t>(dir);
   e.count_traffic(to);
+  e.tread(to);
 }
 
 // Turns the founder's endowment into a new colony centered on its cell; the founder becomes the

@@ -34,6 +34,7 @@ struct ColonyExtra {
   double recent_income = 0.0;  // energy delivered
   double recent_upkeep = 0.0;  // upkeep owed, whether or not it could be paid
   uint32_t found_cooldown = 0;  // ticks until this colony may send the next founder (7.8)
+  uint32_t rebuild_timer = 0;   // ticks after destruction before survivors may rebuild (7.9)
 };
 
 }  // namespace formicae
@@ -54,6 +55,9 @@ int find_free_footprint_cell(Engine& e, int colony);
 // Spawn weights of `colony` right now: caste_ratio plus each caste's war_weight and
 // famine_weight scaled by the colony's war and famine pressure (7.6). Zero beyond caste_count.
 std::array<float, MAX_CASTES> effective_caste_ratio(const Engine& e, int colony);
+
+// Pipeline step 2, once per destroyed colony: rebuild by survivors (7.9).
+void ruin_update(Engine& e, int colony);
 
 // Called when a colony's health drops to 0 or below: loot food, clear footprint (7.3).
 void on_colony_destroyed(Engine& e, int colony);

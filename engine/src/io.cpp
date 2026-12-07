@@ -306,6 +306,16 @@ template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
     ar(c.found_enemy_distance);
     ar(c.found_max_ticks);
     ar(c.max_colonies);
+    ar(c.queen_income);
+    ar(c.queen_income_population);
+    ar(c.rebuild_min_population);
+    ar(c.rebuild_delay);
+    ar(c.rebuild_enemy_radius);
+
+    auto &paths = cfg.paths;
+    ar(paths.path_wear);
+    ar(paths.path_overgrow);
+    ar(paths.path_wear_halflife);
 }
 
 template <class Ar, class T> void fields_map(Ar &ar, T &map) {
@@ -331,6 +341,8 @@ template <class Ar, class T> void fields_metrics(Ar &ar, T &m) {
     ar(m.deliveries);
     ar(m.return_steps_sum);
     ar(m.colonies_founded);
+    ar(m.colonies_rebuilt);
+    ar(m.terrain_changes);
     ar(m.population_caste);
     ar(m.food_total_volume);
     ar(m.food_total_energy);
@@ -344,6 +356,7 @@ template <class Ar, class T> void fields_colony_extra(Ar &ar, T &x) {
     ar(x.recent_income);
     ar(x.recent_upkeep);
     ar(x.found_cooldown);
+    ar(x.rebuild_timer);
 }
 
 } // namespace
@@ -361,6 +374,8 @@ template <class Archive> void Engine::write_state(Archive &w) const {
     w(grid_.pher);
     w(grid_.traffic);
     w(grid_.combat);
+    w(grid_.wear);
+    w(grid_.natural_terrain);
     w(rng_.state());
     w(rng_.inc());
     w(tick_);
@@ -441,6 +456,8 @@ Engine Engine::load(const std::string &path) {
     r(e.grid_.pher);
     r(e.grid_.traffic);
     r(e.grid_.combat);
+    r(e.grid_.wear);
+    r(e.grid_.natural_terrain);
     for (const auto *layer :
          {&e.grid_.terrain, &e.initial_map_.terrain}) // terrain ids index the terrain table
         for (uint8_t t : *layer)
@@ -453,6 +470,9 @@ Engine Engine::load(const std::string &path) {
     const size_t heat_cells = e.cfg_.enable_heatmaps ? cells : 0;
     if (e.grid_.traffic.size() != heat_cells || e.grid_.combat.size() != heat_cells)
         r.fail("heatmap layers do not match enable_heatmaps");
+    const size_t wear_cells = e.cfg_.paths.path_wear > 0.0f ? cells : 0;
+    if (e.grid_.wear.size() != wear_cells || e.grid_.natural_terrain.size() != wear_cells)
+        r.fail("wear layers do not match paths.path_wear");
     if (e.initial_map_.width != W || e.initial_map_.height != H ||
         e.initial_map_.terrain.size() != cells || e.initial_map_.food_volume.size() != cells ||
         e.initial_map_.food_density.size() != cells)
@@ -516,7 +536,8 @@ Engine Engine::load(const std::string &path) {
          {&e.metrics_.population, &e.metrics_.births, &e.metrics_.kills, &e.metrics_.deaths_combat,
           &e.metrics_.deaths_hazard, &e.metrics_.deaths_age, &e.metrics_.deaths_orphan,
           &e.metrics_.deaths_starvation, &e.metrics_.colonies_alive, &e.metrics_.deliveries,
-          &e.metrics_.return_steps_sum, &e.metrics_.colonies_founded})
+          &e.metrics_.return_steps_sum, &e.metrics_.colonies_founded,
+          &e.metrics_.colonies_rebuilt})
         if (v->size() != static_cast<size_t>(S))
             r.fail("metrics do not match the species count");
     if (e.metrics_.population_caste.size() != static_cast<size_t>(S) * MAX_CASTES)

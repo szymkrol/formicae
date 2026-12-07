@@ -79,3 +79,17 @@ def test_keydown_handlers_do_not_crash(app_env, tmp_path, monkeypatch):
         assert tick_before >= 0
     finally:
         pygame.display.quit()
+
+
+def test_terrain_cache_is_redrawn_when_paths_change(app_env, monkeypatch):
+    app, _, renderer, sim = app_env
+    app._renderer = renderer
+    redraws = []
+    monkeypatch.setattr(renderer, "invalidate_caches", lambda: redraws.append(True))
+    app._refresh_terrain_cache()
+    assert redraws == []  # no worn-path change reported yet
+    metrics = sim.metrics()
+    monkeypatch.setattr(sim, "metrics", lambda: {**metrics, "terrain_changes": 3})
+    app._refresh_terrain_cache()
+    app._refresh_terrain_cache()
+    assert redraws == [True]  # one redraw per change, not per frame

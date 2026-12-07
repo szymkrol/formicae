@@ -28,6 +28,9 @@ struct Grid {
   // Heatmap counters (stretch, spec 10); empty unless Config::enable_heatmaps is set.
   std::vector<uint32_t> traffic;                   // +1 whenever an ant enters the cell
   std::vector<uint32_t> combat;                    // +1 per hit landed on the cell
+  // Worn paths (spec 2.1); empty unless paths.path_wear > 0.
+  std::vector<float> wear;                         // decaying count of ant steps
+  std::vector<uint8_t> natural_terrain;            // terrain a worn PATH grows back to
 
   void allocate(int width, int height, int species_count);  // sizes all layers, clears them
 

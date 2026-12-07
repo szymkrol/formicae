@@ -174,8 +174,8 @@ Config config_from_dict(const py::dict &d) {
     Config cfg;
     const Section root(reader, d, "",
                        {"world", "time", "pheromone", "movement", "food", "terrain", "species",
-                        "colony", "hostility", "render", "analytics", "seeds", "max_ants_total",
-                        "enable_heatmaps"});
+                        "colony", "paths", "hostility", "render", "analytics", "seeds",
+                        "max_ants_total", "enable_heatmaps"});
     root.get("max_ants_total", cfg.max_ants_total);
     root.get("enable_heatmaps", cfg.enable_heatmaps);
     if (root.has("seeds"))
@@ -299,7 +299,9 @@ Config config_from_dict(const py::dict &d) {
                          "hill_growth_cost", "hill_ring_health", "found_energy",
                          "found_endowment", "found_min_population", "found_cooldown",
                          "found_min_distance", "found_max_distance", "found_enemy_distance",
-                         "found_max_ticks", "max_colonies"});
+                         "found_max_ticks", "max_colonies", "queen_income",
+                         "queen_income_population", "rebuild_min_population", "rebuild_delay",
+                         "rebuild_enemy_radius"});
         ColonyParams &cp = cfg.colony;
 #define OPT(n) c.get(#n, cp.n)
         OPT(hill_radius);
@@ -326,7 +328,20 @@ Config config_from_dict(const py::dict &d) {
         OPT(found_enemy_distance);
         OPT(found_max_ticks);
         OPT(max_colonies);
+        OPT(queen_income);
+        OPT(queen_income_population);
+        OPT(rebuild_min_population);
+        OPT(rebuild_delay);
+        OPT(rebuild_enemy_radius);
 #undef OPT
+    }
+
+    if (root.has("paths")) {
+        const Section ps(reader, root.at("paths"), "paths",
+                         {"path_wear", "path_overgrow", "path_wear_halflife"});
+        ps.get("path_wear", cfg.paths.path_wear);
+        ps.get("path_overgrow", cfg.paths.path_overgrow);
+        ps.get("path_wear_halflife", cfg.paths.path_wear_halflife);
     }
 
     if (root.has("hostility")) { // optional S x S matrix of 0/1
@@ -506,6 +521,8 @@ class Simulation {
         d["deliveries"] = copy(m.deliveries);
         d["return_steps_sum"] = copy(m.return_steps_sum);
         d["colonies_founded"] = copy(m.colonies_founded);
+        d["colonies_rebuilt"] = copy(m.colonies_rebuilt);
+        d["terrain_changes"] = m.terrain_changes;
         py::array_t<int64_t> by_caste({static_cast<py::ssize_t>(m.population.size()),
                                        static_cast<py::ssize_t>(MAX_CASTES)});
         std::copy(m.population_caste.begin(), m.population_caste.end(), by_caste.mutable_data());

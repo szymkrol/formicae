@@ -71,7 +71,17 @@
     "found_max_distance": 140,
     "found_enemy_distance": 70,
     "found_max_ticks": 2000,
-    "max_colonies": 32
+    "max_colonies": 32,
+    "queen_income": 0.1,
+    "queen_income_population": 20,
+    "rebuild_min_population": 10,
+    "rebuild_delay": 50,
+    "rebuild_enemy_radius": 10
+  },
+  "paths": {
+    "path_wear": 1000,
+    "path_overgrow": 250,
+    "path_wear_halflife": 3000
   },
   "terrain": [
     {

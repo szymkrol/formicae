@@ -1,4 +1,4 @@
-// colony.cpp - colony lifecycle (spec sections 7.2, 7.3, 7.5-7.8). Owner: P3 (M2).
+// colony.cpp - colony lifecycle (spec sections 7.2, 7.3, 7.5-7.9). Owner: P3 (M2).
 #include "formicae/colony.hpp"
 
 #include <algorithm>
@@ -176,8 +176,39 @@ std::array<float, MAX_CASTES> effective_caste_ratio(const Engine& e, int colony)
   return ratio;
 }
 
+// Whether survivors of destroyed `colony` may rebuild now (spec 7.9): its center cell is free of
+// other hills and no hostile ant is within rebuild_enemy_radius cells (Chebyshev).
+bool ruin_is_safe(const Engine& e, int colony) {
+  const Grid& g = e.grid();
+  const ColonyRecord& c = e.colonies()[colony];
+  if (g.hill_at(g.idx(c.x, c.y)) != NO_HILL) return false;
+  const int r = e.config().colony.rebuild_enemy_radius;
+  for (int y = std::max(0, c.y - r); y <= std::min(g.H - 1, c.y + r); ++y)
+    for (int x = std::max(0, c.x - r); x <= std::min(g.W - 1, c.x + r); ++x) {
+      const int slot = g.occupant(g.idx(x, y));
+      if (slot != NO_ANT && e.hostile(c.species, e.ants()[slot].species)) return false;
+    }
+  return true;
+}
+
+void ruin_update(Engine& e, int colony) {
+  const ColonyParams& params = e.config().colony;
+  if (params.rebuild_min_population == 0) return;
+  ColonyExtra& extra = e.colony_extra(colony);
+  if (extra.rebuild_timer > 0) {
+    --extra.rebuild_timer;
+    return;
+  }
+  if (e.colonies()[colony].population < params.rebuild_min_population) return;
+  if (ruin_is_safe(e, colony)) e.revive_colony(colony);
+}
+
 void colony_update(Engine& e, int colony) {
   ColonyExtra& extra = e.colony_extra(colony);
+  ColonyRecord& c = e.colonies()[colony];
+  const ColonyParams& params = e.config().colony;
+  // The queen keeps a small nest going, so one that lost its ants can restart (7.9).
+  if (c.population < params.queen_income_population) c.stored_energy += params.queen_income;
   decay_caste_feedback(e, extra);
   const double upkeep = colony_upkeep(e, colony);
   pay_upkeep(e, colony, upkeep);
@@ -189,8 +220,6 @@ void colony_update(Engine& e, int colony) {
     return;
   }
 
-  ColonyRecord& c = e.colonies()[colony];
-  const ColonyParams& params = e.config().colony;
   if (c.population >= params.max_population) return;
 
   const int caste = pick_caste(e, colony);
@@ -214,6 +243,7 @@ void on_colony_destroyed(Engine& e, int colony) {
   c.alive = 0;
   c.health = 0.0f;
   c.starving = 0;  // survivors fall under the orphan rule instead
+  e.colony_extra(colony).rebuild_timer = static_cast<uint32_t>(e.config().colony.rebuild_delay);
 
   // Clear only cells that still belong to this colony (footprints may overlap).
   const int r = c.hill_radius;

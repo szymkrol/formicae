@@ -79,6 +79,7 @@ class App:
         slots = colony_slots(config.get("colony", {}), len(map_data["colonies"]))
         self.analytics = Analytics(n_species=self.n_species, n_colonies=slots)
         self._last_recorded_tick = -1
+        self._terrain_changes = 0  # engine counter seen at the last terrain redraw
         self.show_analytics = False
         self._analytics_surface = None
         self._analytics_drawn_at = float("-inf")
@@ -361,6 +362,15 @@ class App:
                 batch = min(n - done, max(k * 2, 1))
 
         self.time.record_ticks(done)
+        if done > 0:
+            self._refresh_terrain_cache()
+
+    def _refresh_terrain_cache(self) -> None:
+        """Worn paths change terrain in place (spec 2.1): redraw it when the engine reports it."""
+        changes = int(self.sim.metrics()["terrain_changes"])
+        if changes != self._terrain_changes and self._renderer is not None:
+            self._renderer.invalidate_caches()
+        self._terrain_changes = changes
 
     def _cycle_species(self, delta: int) -> None:
         if self.n_species <= 0:
@@ -371,6 +381,7 @@ class App:
         self.sim.reset()
         self.time.reset_stats()
         self._last_recorded_tick = -1
+        self._terrain_changes = 0
         self.analytics.clear()
         self._analytics_surface = None
         if self._renderer is not None:

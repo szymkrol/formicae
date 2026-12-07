@@ -87,6 +87,7 @@ void finish_step(Engine &e, Ant &a, const ResolvedStats &st, int cell) {
         a.trail_age = 0;
     deposit_trail(e, a, st, cell);
     e.count_traffic(cell);
+    e.tread(cell);
 }
 
 // Jam avoidance (stretch, MovementParams::friendly_swap). Called only when the ant has no free

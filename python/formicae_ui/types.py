@@ -70,5 +70,5 @@ COLONY_DTYPE = np.dtype(
 METRIC_KEYS_PER_SPECIES = (
     "population", "births", "kills", "deaths_combat", "deaths_hazard", "deaths_age",
     "deaths_orphan", "deaths_starvation", "colonies_alive", "deliveries", "return_steps_sum",
-    "colonies_founded",
+    "colonies_founded", "colonies_rebuilt",
 )

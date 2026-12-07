@@ -34,6 +34,8 @@ struct Metrics {
         deaths_starvation;
     std::vector<int64_t> colonies_alive, deliveries, return_steps_sum;
     std::vector<int64_t> colonies_founded; // colonies created by founders (spec 7.8)
+    std::vector<int64_t> colonies_rebuilt; // destroyed colonies rebuilt by survivors (spec 7.9)
+    int64_t terrain_changes = 0;           // cells turned into or back from worn PATH (spec 2.1)
     std::vector<int64_t> population_caste; // live ants, [species * MAX_CASTES + caste] (spec 5.2)
     double food_total_volume = 0, food_total_energy = 0;
     void resize(int species);
@@ -107,6 +109,13 @@ class Engine {
     }
     // Heatmap counters (stretch): no-ops unless enable_heatmaps is set; saturate instead of wrap.
     void count_traffic(int cell) { bump(grid_.traffic, cell); }
+    // An ant entered `cell`: wears the ground toward PATH (spec 2.1); no-op when wear is off.
+    void tread(int cell) {
+        if (!grid_.wear.empty())
+            grid_.wear[cell] += 1.0f;
+    }
+    // Revives destroyed colony `colony` on its old site (spec 7.9); the caller checked the site.
+    void revive_colony(int colony);
     void count_hit(int cell) { bump(grid_.combat, cell); }
 
   private:
@@ -123,6 +132,9 @@ class Engine {
     void cleanup_dead();    // 4  calls on_ant_death(), frees slots
     void compact_ant_array();
     void pheromone_update(); // 5  P1: optional diffusion, then decay
+    void path_update();      // 5b P1: wear decay and worn-path terrain changes (spec 2.1)
+    // Sets terrain of `cell` and every layer derived from it, including its decay factors.
+    void apply_terrain(int cell, Terrain t);
     void update_metrics();   // 6
 
     void build_derived_layers();

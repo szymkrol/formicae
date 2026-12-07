@@ -18,6 +18,7 @@ SECTIONS = {
     "terrain",
     "species",
     "colony",
+    "paths",
     "hostility",
     "render",
     "analytics",
@@ -80,7 +81,13 @@ SECTION_KEYS = {
         "found_enemy_distance",
         "found_max_ticks",
         "max_colonies",
+        "queen_income",
+        "queen_income_population",
+        "rebuild_min_population",
+        "rebuild_delay",
+        "rebuild_enemy_radius",
     },
+    "paths": {"path_wear", "path_overgrow", "path_wear_halflife"},
     "seeds": {"sim_seed"},
     "render": {"window", "sidebar_width", "target_fps"},
     "analytics": {"sample_every_ticks", "redraw_seconds", "history_samples"},
@@ -367,6 +374,29 @@ def validate_config(cfg: Any) -> list[str]:
             _check_number_range(colony, key, f"colony.{key}", problems, 0, None)
         _check_hill_growth(colony, problems)
         _check_founding(colony, problems)
+        _check_number_range(colony, "queen_income", "colony.queen_income", problems, 0, None)
+        for key, low, high in (
+            ("queen_income_population", 0, 2**32 - 1),
+            ("rebuild_min_population", 0, 2**32 - 1),
+            ("rebuild_delay", 0, 1_000_000),
+            ("rebuild_enemy_radius", 0, 4096),
+        ):
+            _check_int_range(colony, key, f"colony.{key}", problems, low, high)
+
+    paths = cfg.get("paths")
+    if isinstance(paths, dict):
+        for key in ("path_wear", "path_overgrow"):
+            _check_number_range(paths, key, f"paths.{key}", problems, 0, None)
+        _check_number_range(
+            paths, "path_wear_halflife", "paths.path_wear_halflife", problems, 0, None,
+            low_inclusive=False,
+        )
+        wear, overgrow = paths.get("path_wear", 0), paths.get("path_overgrow", 30)
+        if (
+            _is_finite_number(wear) and _is_finite_number(overgrow)
+            and wear > 0 and overgrow >= wear
+        ):
+            problems.append("paths.path_overgrow must be < paths.path_wear")
 
     seeds = cfg.get("seeds")
     if isinstance(seeds, dict):

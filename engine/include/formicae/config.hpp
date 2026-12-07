@@ -166,9 +166,29 @@ struct ColonyParams {
     int found_enemy_distance = 60;
     int found_max_ticks = 1500;
     int max_colonies = 32; // includes the map's hills
+    // Recovery (spec 7.9). A queen feeds a small nest: while population < queen_income_population
+    // the store gains queen_income per tick, so a nest that lost its ants can restart. A destroyed
+    // colony is rebuilt on its old site by its survivors after rebuild_delay ticks, once at least
+    // rebuild_min_population of its ants live (0 = never) and no hostile ant is within
+    // rebuild_enemy_radius cells (Chebyshev) of the center.
+    float queen_income = 0.0f;
+    uint32_t queen_income_population = 20;
+    uint32_t rebuild_min_population = 0;
+    int rebuild_delay = 500;
+    int rebuild_enemy_radius = 8;
     int max_hill_radius() const {
         return hill_radius + static_cast<int>(hill_growth_population.size());
     }
+};
+
+// Worn paths (spec 2.1): every ant step adds 1 to the cell's wear, which halves every
+// path_wear_halflife ticks. GRASS, SAND and MUD cells (not hills) whose wear reaches path_wear
+// become PATH; a worn PATH whose wear falls below path_overgrow returns to its natural terrain.
+// path_wear 0 disables wear.
+struct PathParams {
+    float path_wear = 0.0f;
+    float path_overgrow = 30.0f;
+    float path_wear_halflife = 3000.0f;
 };
 
 struct Config {
@@ -185,6 +205,7 @@ struct Config {
     MovementParams movement;
     FoodParams food;
     ColonyParams colony;
+    PathParams paths;
 
     // Fills defaults (terrain table of spec 2, hostility matrix) for unset parts.
     void apply_defaults();

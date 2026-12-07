@@ -82,6 +82,11 @@ def test_unknown_nested_keys_are_reported():
         (("colony", "found_enemy_distance"), -1, "colony.found_enemy_distance"),
         (("colony", "found_max_ticks"), 70000, "colony.found_max_ticks"),
         (("colony", "max_colonies"), 0, "colony.max_colonies"),
+        (("colony", "queen_income"), -1, "colony.queen_income"),
+        (("colony", "rebuild_delay"), -1, "colony.rebuild_delay"),
+        (("colony", "rebuild_enemy_radius"), -1, "colony.rebuild_enemy_radius"),
+        (("paths", "path_wear"), -1, "paths.path_wear"),
+        (("paths", "path_wear_halflife"), 0, "paths.path_wear_halflife"),
         (("colony", "hill_ring_health"), -1, "colony.hill_ring_health"),
         (("colony", "hill_growth_population"), 5, "colony.hill_growth_population"),
         (("colony", "hill_growth_population"), [0], "colony.hill_growth_population[0]"),
@@ -379,3 +384,11 @@ def test_colony_slots_cover_founded_colonies():
     assert colony_slots({}, 3) == 3
     assert colony_slots({"found_energy": 0, "max_colonies": 20}, 3) == 3
     assert colony_slots({"found_energy": 100, "max_colonies": 20}, 3) == 20
+
+
+def test_path_thresholds_are_ordered():
+    cfg = valid_config()
+    cfg["paths"] = {"path_wear": 10, "path_overgrow": 10}
+    assert "paths.path_overgrow must be < paths.path_wear" in validate_config(cfg)
+    cfg["paths"]["path_wear"] = 0  # disabled: the order does not matter
+    assert not validate_config(cfg)

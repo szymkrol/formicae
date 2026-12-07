@@ -51,15 +51,25 @@ Max species `S_MAX = 8`; arrays sized by the number of species in the config.
 
 **Hills.** A colony footprint is a square of `(2r+1)²` cells, default `r=2` (25 cells), marked in `hill_id`. Only ants of the colony's species may enter; for others it is an obstacle that can be attacked from an adjacent cell. A large footprint is deliberate: with one ant per cell, a 1-cell hill would throttle deliveries.
 
+### 2.1 Worn paths
+
+Ants wear the ground. With `paths.path_wear > 0` the engine keeps a `wear` layer (f32) and the cell's `natural_terrain` (u8). Every ant step adds 1 to the wear of the entered cell. Every 50 ticks (pipeline step 5b) wear is multiplied by `2^(−50 / path_wear_halflife)`, then GRASS, SAND and MUD cells outside hills whose wear is at least `path_wear` become PATH, and PATH cells whose natural terrain is not PATH return to it once their wear falls below `path_overgrow`. A cell whose wear is `w` in steady state is entered about once every `halflife / (ln 2 · w)` ticks, so the defaults turn cells entered every ~4 ticks into PATH and let them grow back when traffic drops below one ant every ~17 ticks. Terrain changes update every derived layer, including the cell's pheromone decay factors, and count in `metrics()["terrain_changes"]`. `set_terrain` also sets the natural terrain, so a painted cell does not grow back.
+
+| `paths` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `path_wear` | ≥ 0 | 0 (off) | Wear at which a cell becomes PATH |
+| `path_overgrow` | ≥ 0, < `path_wear` | 30 | Wear below which a worn PATH grows back |
+| `path_wear_halflife` | > 0 | 3000 | Half-life of wear, in ticks |
+
 ## 3. Time and update order
 
 Fixed timestep: the engine knows nothing about wall-clock time. One `step()`:
 
 1. `spawn_food()` (§7.3)
-2. `colony_update()` for every live colony (upkeep, hill growth, founding, spawn ants; §7.2, §7.5–7.8)
+2. `colony_update()` for every live colony (queen income, upkeep, hill growth, founding, spawn ants; §7.2, §7.5–7.9); `ruin_update()` for every destroyed one (rebuilding, §7.9)
 3. `ant_update()` for every live ant, **sequentially and in place**; the iteration direction alternates every tick (forward/backward) to avoid bias. Sequential updates make the one-ant-per-cell rule trivial: occupancy is always current, no conflict resolution needed.
 4. `cleanup_dead()`: free slots, drop carried food, alarm deposits
-5. `pheromone_update()`: optional diffusion, then decay
+5. `pheromone_update()`: optional diffusion, then decay; 5b. worn-path update every 50 ticks (§2.1)
 6. metrics, `tick += 1`
 
 **Determinism:** single thread, one RNG (PCG32 or xoshiro128++) seeded by `sim_seed`. Same config + map + seeds ⇒ identical run. Map seed and sim seed are independent.
@@ -290,6 +300,7 @@ A colony is the home base of one species: it stores energy, produces ants and ca
 | `caste_ratio[4]` | f32 | Spawn weights per caste (§5.2) | `[1, 0, 0, 0]` | no |
 | `caste_population[4]` | u32 | Live ants of this colony per caste; sums to `population` | 0 | no |
 | `found_cooldown` | u32 | Ticks until the colony may send its next founder (§7.8) | 0 | no |
+| `rebuild_timer` | u32 | Ticks after destruction before survivors may rebuild (§7.9) | 0 | no |
 | `recent_combat_losses`, `recent_income`, `recent_upkeep` | f32, f64, f64 | Decaying sums behind the adaptive caste weights (§7.6) | 0 | no |
 
 Every hill starts as a full square of half-size `colony.hill_radius` (default 2, a 5×5 square). Each colony then tracks its own `hill_radius`, which grows ring by ring (§7.7). The `hill_id` layer is the authoritative footprint; it need not be a full square.
@@ -300,7 +311,7 @@ Each tick, if `alive`, cooldown 0, `stored_energy ≥ cost` (plus the upkeep res
 
 ### 7.3 Destruction and loot
 
-Enemy hits reduce `health`; at ≤ 0 the colony is destroyed: footprint cleared (`hill_id = −1`), and `stored_energy` becomes food on the center cell (`volume += E/25`, density 25; volume-weighted merge). Looters must transport it home. Ants of a species with no live colony are **orphans**: they lose `orphan_loss` (1% of max health) per tick. There is no win condition.
+Enemy hits reduce `health`; at ≤ 0 the colony is destroyed: footprint cleared (`hill_id = −1`), and `stored_energy` becomes food on the center cell (`volume += E/25`, density 25; volume-weighted merge). Looters must transport it home. Survivors may rebuild the colony (§7.9). Ants of a species with no live colony are **orphans**: they lose `orphan_loss` (1% of max health) per tick. There is no win condition.
 
 ### 7.4 Food
 
@@ -361,6 +372,20 @@ The founder is a STANDARD-caste ant spawned on a free footprint cell (no spawn c
 | `found_enemy_distance` | 0–4096 | 60 | Minimum site distance from live hostile hills |
 | `found_max_ticks` | 1–65 535 | 1500 | Founder's travel limit |
 | `max_colonies` | 1–4096 | 32 | Total colonies, map hills included |
+
+### 7.9 Recovery
+
+**Queen income.** At the start of `colony_update()` a live colony with `population < queen_income_population` gains `queen_income` energy: the queen keeps a small nest going, so a nest that lost its ants, or never earned enough for its first expensive ant, restarts instead of sitting idle forever.
+
+**Rebuilding.** Destruction (§7.3) sets `rebuild_timer = rebuild_delay`. Each tick, `ruin_update()` counts it down for every destroyed colony; at 0, if `rebuild_min_population > 0`, at least that many ants of the colony are still alive, its center cell belongs to no hill and no hostile ant stands within `rebuild_enemy_radius` cells (Chebyshev) of the center, the colony is revived at the same index: `alive`, fresh `max_health` and `health`, starting `hill_radius`, the passable footprint cells that belong to no hill are claimed, and any food lying on them (usually the colony's own loot) is reclaimed into `stored_energy` and removed from the map. Spawn cooldown and the adaptive-caste sums restart at 0, `colonies_alive` and `colonies_rebuilt` are incremented, and the survivors, still members of the colony, navigate and deliver to it again. If the species has no other live colony its survivors are orphans meanwhile, so `rebuild_delay` must stay well below `1 / orphan_loss` ticks for anyone to be left.
+
+| `colony` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `queen_income` | ≥ 0 | 0 (off) | Energy per tick for a nest below `queen_income_population` |
+| `queen_income_population` | ≥ 0 (int) | 20 | Population below which the queen feeds the nest |
+| `rebuild_min_population` | ≥ 0 (int) | 0 (off) | Survivors needed to rebuild a destroyed colony |
+| `rebuild_delay` | 0–1 000 000 | 500 | Ticks after destruction before rebuilding |
+| `rebuild_enemy_radius` | 0–4096 | 8 | No hostile ant may be this close to the center |
 
 ## 8. Map generation (Python)
 
@@ -451,7 +476,7 @@ The module exposes `formicae.__version__` and `formicae.API_VERSION = 2`. All ca
 | `tick` (read-only property) | Current tick number. |
 | `save(path) -> None` / `load(path) -> None` | Binary snapshot with header `ANTS` + format version; `load` restores everything including RNG state. Snapshot format is versioned and rejects unsupported/old versions with a clear error including the expected version (Ant layout changed to 44 bytes; old saves unsupported). (Priority P2.) |
 | `spawn_food(x, y, radius, volume, density) -> int` | `0 ≤ radius ≤ 10`, `volume > 0`, `0 < density ≤ 100`. Fills the disc as in §7.4, skipping impassable and hill cells; merges with existing food volume-weighted; returns the number of cells changed. |
-| `set_terrain(x, y, terrain_id) -> None` | Changes one cell and its derived `move_cost`/`evap_mod`. `ValueError` for unknown id, hill cells, or making an occupied cell impassable. |
+| `set_terrain(x, y, terrain_id) -> None` | Changes one cell, its derived `move_cost`/`evap_mod`/pheromone decay and its natural terrain (§2.1). `ValueError` for unknown id, hill cells, or making an occupied cell impassable. |
 | `set_param(name, value) -> None` | Runtime-tunable values only (table below); takes effect at the next tick. |
 | `cell_info(x, y) -> dict` | Keys: `terrain`, `food_volume`, `food_density`, `pheromone` (float array \[S, 3\]), `ant` (dict of the ant's fields or `None`), `colony` (dict or `None`; keys `index`, `species`, `alive`, `health`, `max_health`, `stored_energy`, `population`, `starving`, `hill_radius`, and `caste_weights`, the effective spawn weights of §7.6 per defined caste). |
 
@@ -509,6 +534,8 @@ Each `colonies()` record is 32 bytes:
 | `deliveries` | int64 \[S\] | Cumulative successful food deliveries at friendly hills |
 | `return_steps_sum` | int64 \[S\] | Cumulative `trail_age` (return path length) accrued at delivery |
 | `colonies_founded` | int64 \[S\] | Colonies created by founders (§7.8) |
+| `colonies_rebuilt` | int64 \[S\] | Destroyed colonies rebuilt by survivors (§7.9) |
+| `terrain_changes` | int | Cells turned into or back from worn PATH so far (§2.1); the UI redraws terrain when it changes |
 | `food_total_volume`, `food_total_energy` | float64 | Sum over the map (energy = volume × density) |
 
 ### 9.4 C++ contract between M1 and M2 (I2)
@@ -539,6 +566,7 @@ M1 calls these entry points, implemented by M2:
 | `void colony_update(Engine&, int colony)` | P3 | step 2, per live colony | Upkeep (§7.5), spawning (§7.2), regeneration none |
 | `void on_ant_death(Engine&, int slot, DeathCause, int killer_species)` | P3 | step 4 | Drop load, alarm deposit, counters, free the slot |
 | `bool try_send_founder(Engine&, int colony)`, `void founder_update(Engine&, int slot)` | P3 | from `colony_update` / `ant_update` | Colony founding (§7.8) |
+| `void ruin_update(Engine&, int colony)` | P3 | step 2, per destroyed colony | Rebuilding by survivors (§7.9) |
 | `void on_colony_destroyed(Engine&, int colony)` | P3 | when health ≤ 0 | Loot food, clear footprint, orphan handling (§7.3) |
 
 M2 may read species and caste data only through `species_of(ant)` (the resolved table of §5.2) and may write grid layers only through the functions above. Any change to this list needs the owners of M1 and M2.
@@ -565,13 +593,13 @@ M2 may read species and caste data only through `species_of(ant)` (the resolved 
 
 **Analytics:** sampled every 10 ticks into preallocated NumPy history (full run kept for CSV); Matplotlib uses the Agg backend, redrawn at most once per second into a pygame surface. Plots: population per species; stored energy per colony; combat deaths per 100 ticks per species (rolling); total food remaining.
 
-**CSV:** columns `tick, pop_s{i}, births_s{i}, kills_s{i}, deaths_combat_s{i}, deaths_hazard_s{i}, deaths_age_s{i}, deaths_orphan_s{i}, deaths_starvation_s{i}, colonies_alive_s{i}, deliveries_s{i}, return_steps_sum_s{i}, colonies_founded_s{i}, energy_c{j}, food_total_energy`. There is one `energy_c{j}` column per colony slot: the map's hills, or `max_colonies` slots when founding is enabled; a slot stays blank until its colony is founded. **Casualty rate** = Δ deaths per tick over the sampling window, split by cause. Mean return path length is `return_steps_sum_s{i} / deliveries_s{i}` when `deliveries_s{i} > 0`.
+**CSV:** columns `tick, pop_s{i}, births_s{i}, kills_s{i}, deaths_combat_s{i}, deaths_hazard_s{i}, deaths_age_s{i}, deaths_orphan_s{i}, deaths_starvation_s{i}, colonies_alive_s{i}, deliveries_s{i}, return_steps_sum_s{i}, colonies_founded_s{i}, colonies_rebuilt_s{i}, energy_c{j}, food_total_energy`. There is one `energy_c{j}` column per colony slot: the map's hills, or `max_colonies` slots when founding is enabled; a slot stays blank until its colony is founded. **Casualty rate** = Δ deaths per tick over the sampling window, split by cause. Mean return path length is `return_steps_sum_s{i} / deliveries_s{i}` when `deliveries_s{i} > 0`.
 
 **Heatmaps (stretch):** traffic (increment on entering a cell) and combat (increment per hit), shown with log-scaled color.
 
 ## 11. Configuration
 
-One JSON file (`configs/default.json`) with sections `world`, `time`, `pheromone`, `movement`, `food`, `terrain[]`, `species[]` (each species may contain `castes[]`), `colony`, `hostility`, `render`, `analytics`, and `seeds`. Validated at load: unknown keys rejected, ranges checked, `S ≤ 8`. Missing `movement` and missing per-species `nav_beta`/`noise_damp` use SPECS defaults (backward compatibility); present values and unknown keys are rejected. CLI: `python -m formicae_ui --config configs/default.json --map-seed 42 --sim-seed 7`.
+One JSON file (`configs/default.json`) with sections `world`, `time`, `pheromone`, `movement`, `food`, `terrain[]`, `species[]` (each species may contain `castes[]`), `colony`, `paths` (§2.1), `hostility`, `render`, `analytics`, and `seeds`. Validated at load: unknown keys rejected, ranges checked, `S ≤ 8`. Missing `movement` and missing per-species `nav_beta`/`noise_damp` use SPECS defaults (backward compatibility); present values and unknown keys are rejected. CLI: `python -m formicae_ui --config configs/default.json --map-seed 42 --sim-seed 7`.
 
 **`pheromone` keys (defaults):** `decay` = `[ρ_HOME, ρ_FOOD, ρ_DANGER]` in `[0,1]` (`[0.0015, 0.001, 0.015]`), `decay_scale` `[0,10]` (1.0), `diffusion` `[0,0.2]` (0.03), `cutoff` `[0,1]` (0.001), `hit_alarm` `[0,1]` (0.4), `death_alarm` `[0,1]` (0.5), `hazard_alarm` `[0,1]` (0.3), `home_beacon` `[0,1]` (1.0), `food_density_ref` `>0` (50), `epsilon` `>0` (0.05), `grad_beta` `[0,8]` (2.0), `tau_cap` `(0,1]` (1.0, soft cap for HOME/FOOD; DANGER always hard-capped at `P_MAX`). Semantics and alarm/deposit behaviour: §4, §5.4. Runtime-tunable subset: §9.3.
 

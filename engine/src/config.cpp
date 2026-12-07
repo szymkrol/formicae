@@ -232,6 +232,15 @@ void Config::validate() const {
     within("colony.found_enemy_distance", colony.found_enemy_distance, 0, 4096);
     within("colony.found_max_ticks", colony.found_max_ticks, 1, 65535); // u16 Ant.trail_age
     within("colony.max_colonies", colony.max_colonies, 1, MAX_COLONIES);
+    at_least("colony.queen_income", colony.queen_income, 0);
+    within("colony.rebuild_delay", colony.rebuild_delay, 0, 1000000);
+    within("colony.rebuild_enemy_radius", colony.rebuild_enemy_radius, 0, 4096);
+
+    at_least("paths.path_wear", paths.path_wear, 0);
+    at_least("paths.path_overgrow", paths.path_overgrow, 0);
+    if (paths.path_wear > 0.0f && !(paths.path_overgrow < paths.path_wear))
+        bad("paths.path_overgrow must be < paths.path_wear");
+    above("paths.path_wear_halflife", paths.path_wear_halflife, 0);
     at_least("colony.hill_ring_health", colony.hill_ring_health, 0);
     above("colony.max_health", colony.max_health, 0);
     at_least("colony.initial_energy", colony.initial_energy, 0);

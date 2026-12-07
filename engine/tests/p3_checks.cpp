@@ -429,6 +429,57 @@ void test_killed_founder_drops_its_endowment() {
   assert(std::abs(e.grid().food_volume[cell] * e.grid().food_density[cell] - 300.0f) < 1e-2f);
 }
 
+void test_queen_income_restarts_an_empty_nest() {
+  Config cfg = two_species_config();
+  cfg.colony.initial_energy = 200.0f;  // half a Tank: the nest cannot spawn by itself
+  cfg.colony.queen_income = 1.0f;
+  cfg.colony.queen_income_population = 1;
+  Engine e(cfg);
+  MapData m = open_map(32, 32);
+  m.colonies = {{16, 16, 1}};
+  e.initialize(m);
+  for (int t = 0; t < 199; ++t) colony_update(e, 0);
+  assert(e.colonies()[0].population == 0 && e.colonies()[0].stored_energy == 399.0);
+  colony_update(e, 0);  // 400 reached: the queen's savings buy the first ant
+  assert(e.colonies()[0].population == 1 && e.colonies()[0].stored_energy == 0.0);
+  colony_update(e, 0);  // population 1 is no longer fed by the queen
+  assert(e.colonies()[0].stored_energy == 0.0);
+}
+
+void test_survivors_rebuild_a_destroyed_colony() {
+  Config cfg = two_species_config();
+  cfg.colony.hill_radius = 1;
+  cfg.colony.initial_energy = 0.0f;
+  cfg.colony.rebuild_min_population = 2;
+  cfg.colony.rebuild_delay = 5;
+  cfg.colony.rebuild_enemy_radius = 4;
+  Engine e(cfg);
+  MapData m = open_map(48, 48);
+  m.colonies = {{10, 10, 0}, {40, 40, 1}};
+  e.initialize(m);
+  Grid& g = e.grid();
+  e.spawn_ant(0, 0, g.idx(20, 20));
+  const int enemy = e.spawn_ant(1, 0, g.idx(13, 10));  // hostile ant near the hill
+  e.colonies()[0].stored_energy = 1000.0;
+  on_colony_destroyed(e, 0);  // loot: 1000 energy on the center cell
+  assert(!e.colonies()[0].alive && e.colony_extra(0).rebuild_timer == 5);
+
+  for (int t = 0; t < 10; ++t) ruin_update(e, 0);
+  assert(!e.colonies()[0].alive);  // one survivor is too few
+  e.spawn_ant(0, 0, g.idx(22, 20));
+  ruin_update(e, 0);
+  assert(!e.colonies()[0].alive);  // an enemy is within 4 cells
+  e.kill_ant(enemy, DeathCause::Combat);
+  on_ant_death(e, enemy, DeathCause::Combat, -1);
+  ruin_update(e, 0);
+
+  const ColonyRecord& c = e.colonies()[0];
+  assert(c.alive && c.health == c.max_health && c.hill_radius == 1 && hill_cells(e, 0) == 9);
+  assert(std::abs(c.stored_energy - 1000.0) < 1e-2);  // the loot was reclaimed
+  assert(g.food_volume[g.idx(10, 10)] == 0.0f);
+  assert(e.metrics().colonies_alive[0] == 1 && e.metrics().colonies_rebuilt[0] == 1);
+}
+
 int main() {
   test_spawning();
   test_hill_full_postpones();
@@ -441,6 +492,8 @@ int main() {
   test_hill_growth();
   test_colony_founding();
   test_killed_founder_drops_its_endowment();
+  test_queen_income_restarts_an_empty_nest();
+  test_survivors_rebuild_a_destroyed_colony();
   std::puts("p3_checks: OK");
   return 0;
 }

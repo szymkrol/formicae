@@ -68,6 +68,12 @@ Config stress_config() {
   cfg.colony.found_max_distance = 40;
   cfg.colony.found_enemy_distance = 20;
   cfg.colony.max_colonies = 12;
+  cfg.colony.queen_income = 0.2f;  // recovery (spec 7.9)
+  cfg.colony.rebuild_min_population = 3;
+  cfg.colony.rebuild_delay = 100;
+  cfg.paths.path_wear = 20.0f;  // and worn paths (spec 2.1)
+  cfg.paths.path_overgrow = 5.0f;
+  cfg.paths.path_wear_halflife = 500.0f;
   return cfg;
 }
 
@@ -144,6 +150,12 @@ void check_invariants(const Engine& e) {
       assert(o < static_cast<int>(ants.size()) && is_alive(ants[o]));
     }
     assert(std::isfinite(g.food_volume[i]) && g.food_volume[i] >= 0.0f);
+    const TerrainDef& t = e.config().terrain[g.terrain[i]];  // derived layers follow terrain
+    assert(g.move_cost[i] == t.move_cost && g.evap_mod[i] == t.evap_mod &&
+           g.passable[i] == (t.passable ? 1 : 0));
+    if (!g.natural_terrain.empty())  // a cell is its natural terrain or a worn PATH
+      assert(g.terrain[i] == g.natural_terrain[i] ||
+             g.terrain[i] == static_cast<uint8_t>(Terrain::Path));
     assert(std::isfinite(g.food_density[i]) && g.food_density[i] >= 0.0f);
     const int h = g.hill_at(i);
     assert(h == NO_HILL || colonies[h].alive);  // destroyed colonies leave no footprint
@@ -205,6 +217,7 @@ void test_invariants_hold_throughout_a_run() {
       int64_t founded = 0;
       for (int s = 0; s < 3; ++s) founded += e.metrics().colonies_founded[s];
       assert(founded > 0 && e.colonies().size() == world_map().colonies.size() + founded);
+      assert(e.metrics().terrain_changes > 0);  // ... and worn paths
     }
   }
 }

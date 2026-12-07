@@ -163,14 +163,15 @@ Global constants shared by all species (configurable): `ε = 0.05` (floor added 
 | `a_home_mul`, `a_food_mul` | f32, default 1 | Multiply pheromone deposit strength |
 | `danger_k_add` | f32, default 0 | Added to `danger_k` and `danger_k_home` |
 | `defend_while_carrying` | yes / no / inherit | Overrides the species flag; default inherit |
+| `war_weight`, `famine_weight` | f32 ≥ 0, default 0 | Spawn weight added under war / famine pressure (§7.6) |
 
 **Rules**
 
 - At init the engine precomputes a resolved table indexed `[species][caste]` (species value combined with the caste fields above), so the tick loop does one lookup and no arithmetic per ant. `Ant.caste` is the index into it.
 - Up to 4 castes per species. The state machine, movement and combat rules are identical for all castes; only parameters differ.
-- Each colony has `caste_ratio[]` (weights, default `[1, 0, 0, 0]`). On spawn the caste is drawn from these weights with the engine RNG; the ant's cost is `cost × cost_mul`.
+- Each colony has `caste_ratio[]` (weights, default `[1, 0, 0, 0]`). On spawn the caste is drawn from the effective weights (`caste_ratio` plus the adaptive terms of §7.6) with the engine RNG; the RNG is used only when more than one weight is positive. The ant's cost is `cost × cost_mul`.
 - Metrics gain population per species and caste; the UI draws a caste as a brighter or darker shade of its species color.
-- Acceptance: with the default ratio the run is bit-identical to a build without castes.
+- Acceptance: with the default ratio and zero adaptive weights the run is bit-identical to a build without castes.
 
 **Planned castes** (starting values, to be tuned):
 
@@ -186,7 +187,7 @@ States: `SEARCHING=0, RETURNING=1, FIGHTING=2, FLEEING=3, DEAD=255`. Rules are e
 
 | Pri | Condition | Action → next state |
 | --- | --- | --- |
-| 1 | health ≤ 0, age ≥ max\_age, or orphan loss kills it | mark DEAD |
+| 1 | health ≤ 0, age ≥ max\_age, or orphan or starvation loss (§7.5) kills it | mark DEAD |
 | 2 | on THORNS | take damage, deposit DANGER (0.3), continue below |
 | 3 | enemy ant or enemy hill adjacent (4-neighborhood) and health/max < flee\_threshold | → FLEEING, `timer = flee_ticks` |
 | 4 | enemy adjacent and (state ≠ RETURNING or defend\_while\_carrying) | attack (§6) → FIGHTING |
@@ -265,7 +266,7 @@ Because deposits fade with `trail_age`, a trail is strongest near its source and
 - **Hostility:** `hostile[S][S]` boolean matrix, default: different species = hostile; same species = allies.
 - **Attack:** target = adjacent enemy ant with lowest health (ties random), else an adjacent enemy hill footprint. Roll `r ∈ [0,1)`; hit if `r < accuracy`; damage = `max(0.5, damage · (0.75 + 0.5·rng) − target.armor)`. Applied immediately (sequential model).
 - **Hit event:** deposit `0.4` DANGER at the target's cell into both involved species' DANGER layers.
-- **Death:** drop carried load onto the cell (`volume` added, density volume-weighted), deposit DANGER 0.5 for the victim's species, free the slot; counters by cause (combat/hazard/age/orphan) and kill credit to the attacker's species.
+- **Death:** drop carried load onto the cell (`volume` added, density volume-weighted), deposit DANGER 0.5 for the victim's species, free the slot; counters by cause (combat/hazard/age/orphan/starvation) and kill credit to the attacker's species.
 - **Hazard:** THORNS damages standing ants every tick (see §5.3).
 
 ## 7. Colonies, economy, food
@@ -283,14 +284,18 @@ A colony is the home base of one species: it stores energy, produces ants and ca
 | `max_health` | f32 | Maximum hit points | 1000 | yes |
 | `stored_energy` | f64 | Energy delivered by ants and not yet spent on spawning | 600 at start | yes |
 | `population` | u32 | Live ants that were spawned by this colony | 0 | yes |
+| `starving` | u8 | 1 while the store cannot pay the tick's upkeep (§7.5) | 0 | yes |
+| `hill_radius` | u8 | Current footprint half-size; grows with the colony (§7.7) | `colony.hill_radius` | yes |
 | `spawn_cooldown` | u8 | Ticks until the next ant may be spawned | 0 | no |
 | `caste_ratio[4]` | f32 | Spawn weights per caste (§5.2) | `[1, 0, 0, 0]` | no |
+| `caste_population[4]` | u32 | Live ants of this colony per caste; sums to `population` | 0 | no |
+| `recent_combat_losses`, `recent_income`, `recent_upkeep` | f32, f64, f64 | Decaying sums behind the adaptive caste weights (§7.6) | 0 | no |
 
-Footprint size comes from the `hill_radius` setting (default 2, a 5×5 square); it is shared by all colonies and not stored per colony.
+Every hill starts as a full square of half-size `colony.hill_radius` (default 2, a 5×5 square). Each colony then tracks its own `hill_radius`, which grows ring by ring (§7.7). The `hill_id` layer is the authoritative footprint; it need not be a full square.
 
 ### 7.2 Spawning
 
-Each tick, if `alive`, cooldown 0, `stored_energy ≥ cost` and `population < max_population (30 000)`: spawn one ant in a free footprint cell (random start offset, first free), pay `cost`, set cooldown 2. No free cell ⇒ postpone. Spawn type = species default caste (stretch: weighted by `caste_ratio`).
+Each tick, if `alive`, cooldown 0, `stored_energy ≥ cost` (plus the upkeep reserve of §7.5) and `population < max_population (30 000)`: spawn one ant in a free footprint cell (random start offset, first free), pay `cost`, set cooldown 2. No free cell ⇒ postpone. Spawn type is drawn from the effective caste weights (§5.2, §7.6).
 
 ### 7.3 Destruction and loot
 
@@ -301,6 +306,43 @@ Enemy hits reduce `health`; at ≤ 0 the colony is destroyed: footprint cleared 
 - Cell holds one food type: `volume` (units) and `density` (energy per unit, typically 10–50).
 - Dynamic spawn: every `spawn_interval` ticks (default 50), with probability `spawn_prob` (0.5), place a cluster (radius 1–3, cells in a disc) at a random passable non-hill cell; volume per cell uniform \[50, 200\], density uniform \[10, 50\]; global cap `max_food_cells = 2000` (skip when reached).
 - Manual: `sim.spawn_food(x, y, radius, volume, density)`.
+
+### 7.5 Upkeep and starvation
+
+Adult ants eat. At the start of `colony_update()` every live colony pays `upkeep = upkeep_rate × Σ_caste caste_population[c] × cost(species, c) × max(0, population − upkeep_free_population) / population`, i.e. a fixed fraction of each live ant's spawn cost per tick, so expensive castes and species cost more to keep. The first `upkeep_free_population` ants are free: a young nest lives off its reserves while its first trails form, so upkeep pressure starts once the colony is established. If `stored_energy ≥ upkeep` it is deducted and `starving = 0`; otherwise the store is emptied and `starving = 1`. Every ant of a starving colony loses `starvation_loss × max_health` per tick (state-table priority 1, after the orphan check) and dies with cause `starvation`. Deaths lower the upkeep, so a colony settles at the population its foraging can feed. Spawning (§7.2) additionally requires `stored_energy ≥ cost + upkeep_reserve_ticks × upkeep`, so a colony does not breed itself into a famine. A destroyed colony clears `starving`; its survivors fall under the orphan rule (§7.3).
+
+| `colony` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `upkeep_rate` | 0–1 | 0 (off) | Energy per tick per unit of spawn cost of each live ant |
+| `starvation_loss` | 0–1 | 0.005 | Health fraction lost per tick by ants of a starving colony |
+| `upkeep_free_population` | ≥ 0 (int) | 0 | Ants per colony that cost no upkeep |
+| `upkeep_reserve_ticks` | ≥ 0 | 100 | Ticks of upkeep a spawn must leave in the store |
+
+### 7.6 Adaptive castes
+
+A colony shifts its caste mix in response to its situation. It keeps three decaying sums, each multiplied by `1 − 1/caste_adapt_tau` at the start of every `colony_update()`: `recent_combat_losses` (+1 for each of its ants killed in combat), `recent_income` (+ energy of each delivery) and `recent_upkeep` (+ the upkeep owed each tick, §7.5, paid or not). From them:
+
+- war pressure `p_war = L / (L + war_ref)` with `L = recent_combat_losses` (0 with no losses, 0.5 at `war_ref` recent losses);
+- famine pressure `p_famine = U / (U + I)` with `U = recent_upkeep`, `I = recent_income` (0 when income far exceeds upkeep, 0.5 when it just covers it, 1 with no income; 0 when `U = 0`, so it needs `upkeep_rate > 0`).
+
+The effective weight of caste `c` is `caste_ratio[c] + war_weight[c] · p_war + famine_weight[c] · p_famine`. Typical use: FIGHTER gets a `war_weight`, GATHERER a `famine_weight`, so a colony that loses ants in combat breeds more fighters and a colony that cannot feed itself breeds more gatherers; the mix relaxes back as the sums fade.
+
+| `colony` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `caste_adapt_tau` | ≥ 1 | 500 | Time constant (ticks) of the decaying sums |
+| `war_ref` | > 0 | 10 | Recent combat losses that give war pressure 0.5 |
+
+### 7.7 Hill growth
+
+A colony enlarges its hill as it grows. In `colony_update()`, after upkeep and before spawning, ring `k = hill_radius − colony.hill_radius + 1` is added when `population ≥ hill_growth_population[k − 1]` and `stored_energy ≥ hill_growth_cost`. The ring is the set of cells at Chebyshev distance `hill_radius + 1` from the center. A ring cell joins the footprint (`hill_id = colony`) only if it is in bounds and passable, has no hazard (no THORNS), holds no food, belongs to no other hill, holds no hostile ant, and is 4-adjacent to the colony's footprint. Two sweeps let corners and cells behind blocked inner cells attach through ring cells claimed in the first sweep. If at least one cell joins, `hill_radius += 1`, `hill_growth_cost` is paid and `max_health` and `health` both rise by `hill_ring_health`; if none can join, nothing is paid and the ring is retried on later ticks. Hills never shrink; destruction (§7.3) clears every cell of the colony within its current radius.
+
+The trade-off: growth competes with spawning for energy, and gives more spawn cells, more entry points for deliveries and more health, but also a longer perimeter for attackers.
+
+| `colony` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `hill_growth_population` | non-decreasing ints ≥ 1 | `[]` (no growth) | Population needed for each extra ring; `hill_radius + len ≤ 64` |
+| `hill_growth_cost` | ≥ 0 | 0 | Energy paid per ring |
+| `hill_ring_health` | ≥ 0 | 0 | `max_health` (and `health`) added per ring |
 
 ## 8. Map generation (Python)
 
@@ -317,7 +359,7 @@ The generator is a pure Python function, `generate_map(seed, width, height, n_co
 | `water_level`, `rock_level` | 0.28, 0.78 | Elevation below / above which terrain is WATER / ROCK |
 | `sand_moisture`, `mud_moisture` | 0.30, 0.70 | Moisture below / above which land is SAND / MUD |
 | `thorn_threshold` | 0.85 | Thorn-field value above which land becomes THORNS |
-| `hill_radius` | 2 | Footprint half-size (as §2) |
+| `hill_radius` | 2 | Footprint half-size used for spacing and flattening; the CLI passes the fully grown radius `colony.hill_radius + len(hill_growth_population)` (§7.7) |
 | `min_hill_distance` | 0.2 · min(W, H) | Minimum distance between hill centers, in cells |
 | `food_density_of_clusters` | 1 per 20 000 cells | Number of food clusters is `max(2 · n_colonies, round(W · H / 20 000))` |
 | `food_min_hill_distance` | 15 | Minimum distance of a food cluster center from any hill center, in cells |
@@ -393,7 +435,7 @@ The module exposes `formicae.__version__` and `formicae.API_VERSION = 2`. All ca
 | `spawn_food(x, y, radius, volume, density) -> int` | `0 ≤ radius ≤ 10`, `volume > 0`, `0 < density ≤ 100`. Fills the disc as in §7.4, skipping impassable and hill cells; merges with existing food volume-weighted; returns the number of cells changed. |
 | `set_terrain(x, y, terrain_id) -> None` | Changes one cell and its derived `move_cost`/`evap_mod`. `ValueError` for unknown id, hill cells, or making an occupied cell impassable. |
 | `set_param(name, value) -> None` | Runtime-tunable values only (table below); takes effect at the next tick. |
-| `cell_info(x, y) -> dict` | Keys: `terrain`, `food_volume`, `food_density`, `pheromone` (float array \[S, 3\]), `ant` (dict of the ant's fields or `None`), `colony` (dict or `None`). |
+| `cell_info(x, y) -> dict` | Keys: `terrain`, `food_volume`, `food_density`, `pheromone` (float array \[S, 3\]), `ant` (dict of the ant's fields or `None`), `colony` (dict or `None`; keys `index`, `species`, `alive`, `health`, `max_health`, `stored_energy`, `population`, `starving`, `hill_radius`, and `caste_weights`, the effective spawn weights of §7.6 per defined caste). |
 
 Runtime parameters for `set_param`:
 
@@ -416,6 +458,7 @@ Runtime parameters for `set_param`:
 | `pheromones()` | float32 \[S, 3, H, W\] (species, channel HOME/FOOD/DANGER) |
 | `ants()` | structured array, one record per slot, layout of §5.1; skip records with `state == 255` |
 | `colonies()` | structured array, 32 bytes per record (layout below) |
+| `hill_ids()` | int16 \[H, W\]; colony index of each footprint cell, −1 elsewhere (§7.7) |
 | `traffic()`, `combat_map()` | uint32 \[H, W\]; only when `enable_heatmaps` is set (stretch), otherwise `RuntimeError` |
 | `metrics()` | dict, copied (layout below) |
 
@@ -431,7 +474,9 @@ Each `colonies()` record is 32 bytes:
 | 22 | 2 | `y` | i16 | Center row |
 | 24 | 1 | `species` | u8 | Species index |
 | 25 | 1 | `alive` | u8 | 1 = alive, 0 = destroyed |
-| 26 | 6 | padding | – | Unused, keeps the record at 32 bytes |
+| 26 | 1 | `starving` | u8 | 1 = the store could not pay this tick's upkeep (§7.5) |
+| 27 | 1 | `hill_radius` | u8 | Current footprint half-size (§7.7) |
+| 28 | 4 | padding | – | Unused, keeps the record at 32 bytes |
 
 `metrics()` keys (S = number of species; counters are cumulative since tick 0):
 
@@ -441,7 +486,7 @@ Each `colonies()` record is 32 bytes:
 | `population` | int64 \[S\] | Live ants per species |
 | `births` | int64 \[S\] | Ants spawned |
 | `kills` | int64 \[S\] | Ants killed by this species (credit to the attacker) |
-| `deaths_combat`, `deaths_hazard`, `deaths_age`, `deaths_orphan` | int64 \[S\] | Deaths of this species by cause |
+| `deaths_combat`, `deaths_hazard`, `deaths_age`, `deaths_orphan`, `deaths_starvation` | int64 \[S\] | Deaths of this species by cause |
 | `colonies_alive` | int64 \[S\] | Live colonies per species |
 | `deliveries` | int64 \[S\] | Cumulative successful food deliveries at friendly hills |
 | `return_steps_sum` | int64 \[S\] | Cumulative `trail_age` (return path length) accrued at delivery |
@@ -472,7 +517,7 @@ M1 calls these entry points, implemented by M2:
 | --- | --- | --- | --- |
 | `void ant_update(Engine&, int slot)` | P2 (attacks call P3's `resolve_attack`) | step 3, per live ant | Runs the state table (§5.3), movement, pickup, delivery, deposits |
 | `void resolve_attack(Engine&, int attacker_slot, Target)` | P3 | from `ant_update` | Hit roll, damage, hit-event alarm (§6) |
-| `void colony_update(Engine&, int colony)` | P3 | step 2, per live colony | Spawning (§7.2), regeneration none |
+| `void colony_update(Engine&, int colony)` | P3 | step 2, per live colony | Upkeep (§7.5), spawning (§7.2), regeneration none |
 | `void on_ant_death(Engine&, int slot, DeathCause, int killer_species)` | P3 | step 4 | Drop load, alarm deposit, counters, free the slot |
 | `void on_colony_destroyed(Engine&, int colony)` | P3 | when health ≤ 0 | Loot food, clear footprint, orphan handling (§7.3) |
 
@@ -500,7 +545,7 @@ M2 may read species and caste data only through `species_of(ant)` (the resolved 
 
 **Analytics:** sampled every 10 ticks into preallocated NumPy history (full run kept for CSV); Matplotlib uses the Agg backend, redrawn at most once per second into a pygame surface. Plots: population per species; stored energy per colony; combat deaths per 100 ticks per species (rolling); total food remaining.
 
-**CSV:** columns `tick, pop_s{i}, births_s{i}, kills_s{i}, deaths_combat_s{i}, deaths_hazard_s{i}, deaths_age_s{i}, deaths_orphan_s{i}, colonies_alive_s{i}, deliveries_s{i}, return_steps_sum_s{i}, energy_c{j}, food_total_energy`. **Casualty rate** = Δ deaths per tick over the sampling window, split by cause. Mean return path length is `return_steps_sum_s{i} / deliveries_s{i}` when `deliveries_s{i} > 0`.
+**CSV:** columns `tick, pop_s{i}, births_s{i}, kills_s{i}, deaths_combat_s{i}, deaths_hazard_s{i}, deaths_age_s{i}, deaths_orphan_s{i}, deaths_starvation_s{i}, colonies_alive_s{i}, deliveries_s{i}, return_steps_sum_s{i}, energy_c{j}, food_total_energy`. **Casualty rate** = Δ deaths per tick over the sampling window, split by cause. Mean return path length is `return_steps_sum_s{i} / deliveries_s{i}` when `deliveries_s{i} > 0`.
 
 **Heatmaps (stretch):** traffic (increment on entering a cell) and combat (increment per hit), shown with log-scaled color.
 

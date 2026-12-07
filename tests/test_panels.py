@@ -59,6 +59,25 @@ def test_inspector_shows_colony_with_real_engine():
     texts = _texts(panel)
     assert any(text == f"colony #0  {NAMES[species]}  alive" for text in texts)
     assert any(text.startswith("hp 1000/1000") for text in texts)
+    assert any(text.startswith("spawn mix ") for text in texts)
+
+
+def test_inspector_flags_starving_colony_and_spawn_mix():
+    info = {
+        "terrain": 0, "food_volume": 0.0, "food_density": 0.0,
+        "pheromone": [[0.0, 0.0, 0.0]] * len(NAMES), "ant": None,
+        "colony": {
+            "index": 1, "species": 0, "alive": True, "health": 900.0, "max_health": 1000.0,
+            "stored_energy": 0.0, "population": 12, "starving": True,
+            "caste_weights": [3.0, 0.0, 1.0, 0.0],
+        },
+    }
+    sim = SimpleNamespace(cell_info=lambda x, y: info)
+    panel = InspectorPanel((0, 0, 200, 300), NAMES)
+    panel.select(sim, 3, 4)
+    texts = _texts(panel)
+    assert "energy 0  starving" in texts
+    assert "spawn mix 75/0/25/0 %" in texts
 
 
 def test_inspector_refresh_follows_the_simulation():

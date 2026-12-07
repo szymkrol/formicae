@@ -36,6 +36,7 @@ PANEL_BG = (32, 32, 38)
 PANEL_BORDER = (90, 90, 100)
 TRACK_COLOR = (70, 70, 80)
 FILL_COLOR = (110, 150, 210)
+STARVING_COLOR = (235, 110, 90)  # colony store cannot pay upkeep (spec 7.5)
 LINE_HEIGHT = 16
 TERRAIN_NAMES = {t.value: t.name for t in Terrain}
 STATE_NAMES = {s.value: s.name for s in AntState}
@@ -154,7 +155,16 @@ class InspectorPanel:
                 Row([(16, f"hp {float(colony['health']):.0f}/{float(colony['max_health']):.0f}"
                           f"  pop {colony['population']}")])
             )
-            rows.append(Row([(16, f"energy {float(colony['stored_energy']):.0f}")]))
+            if colony.get("starving"):
+                rows.append(Row([(16, f"energy {float(colony['stored_energy']):.0f}  starving")],
+                                color=STARVING_COLOR))
+            else:
+                rows.append(Row([(16, f"energy {float(colony['stored_energy']):.0f}")]))
+            weights = colony.get("caste_weights") or []
+            total = float(sum(weights))
+            if len(weights) > 1 and total > 0:
+                mix = "/".join(f"{100 * w / total:.0f}" for w in weights)
+                rows.append(Row([(16, f"spawn mix {mix} %")]))
         return rows
 
     def draw(self, surface) -> None:

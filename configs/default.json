@@ -48,7 +48,21 @@
     "initial_energy": 600,
     "max_population": 30000,
     "spawn_cooldown": 2,
-    "loot_density": 25
+    "loot_density": 25,
+    "upkeep_rate": 0.0004,
+    "starvation_loss": 0.005,
+    "upkeep_free_population": 60,
+    "upkeep_reserve_ticks": 100,
+    "caste_adapt_tau": 500,
+    "war_ref": 10,
+    "hill_growth_population": [
+      150,
+      400,
+      800,
+      1500
+    ],
+    "hill_growth_cost": 400,
+    "hill_ring_health": 300
   },
   "terrain": [
     {
@@ -146,7 +160,8 @@
           "carry_mul": 1.5,
           "speed_mul": 0.9,
           "damage_mul": 0.5,
-          "defend_while_carrying": false
+          "defend_while_carrying": false,
+          "famine_weight": 0.5
         },
         {
           "name": "FIGHTER",
@@ -154,13 +169,14 @@
           "damage_mul": 1.5,
           "max_health_mul": 1.5,
           "danger_k_add": -1.0,
-          "cost_mul": 1.5
+          "cost_mul": 1.5,
+          "war_weight": 1.0
         }
       ],
       "caste_ratio": [
-        1,
-        0,
-        0,
+        0.7,
+        0.15,
+        0.15,
         0
       ],
       "p_fid": 0.95,
@@ -219,7 +235,8 @@
           "carry_mul": 1.5,
           "speed_mul": 0.9,
           "damage_mul": 0.5,
-          "defend_while_carrying": false
+          "defend_while_carrying": false,
+          "famine_weight": 0.5
         },
         {
           "name": "FIGHTER",
@@ -227,13 +244,14 @@
           "damage_mul": 1.5,
           "max_health_mul": 1.5,
           "danger_k_add": -1.0,
-          "cost_mul": 1.5
+          "cost_mul": 1.5,
+          "war_weight": 1.0
         }
       ],
       "caste_ratio": [
-        1,
-        0,
-        0,
+        0.7,
+        0.15,
+        0.15,
         0
       ],
       "p_fid": 0.95,
@@ -292,7 +310,8 @@
           "carry_mul": 1.5,
           "speed_mul": 0.9,
           "damage_mul": 0.5,
-          "defend_while_carrying": false
+          "defend_while_carrying": false,
+          "famine_weight": 0.5
         },
         {
           "name": "FIGHTER",
@@ -300,13 +319,14 @@
           "damage_mul": 1.5,
           "max_health_mul": 1.5,
           "danger_k_add": -1.0,
-          "cost_mul": 1.5
+          "cost_mul": 1.5,
+          "war_weight": 1.0
         }
       ],
       "caste_ratio": [
-        1,
-        0,
-        0,
+        0.7,
+        0.15,
+        0.15,
         0
       ],
       "p_fid": 0.95,

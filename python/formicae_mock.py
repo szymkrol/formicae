@@ -77,8 +77,8 @@ class Simulation:
         return (
             bool(colony["alive"])
             and int(colony["species"]) == species
-            and abs(x - int(colony["x"])) <= 2
-            and abs(y - int(colony["y"])) <= 2
+            and abs(x - int(colony["x"])) <= int(colony["hill_radius"])
+            and abs(y - int(colony["y"])) <= int(colony["hill_radius"])
         )
 
     def _is_lost(self, ant, cfg: dict) -> bool:
@@ -136,6 +136,12 @@ class Simulation:
         self._colonies["alive"] = 1
         self._colonies["health"] = self._colonies["max_health"] = 1000
         self._colonies["stored_energy"] = 600
+        radius = int(self._config.get("colony", {}).get("hill_radius", 2))
+        self._colonies["hill_radius"] = radius
+        self._hill_ids = np.full((m["height"], m["width"]), -1, np.int16)
+        for index, (x, y, _) in enumerate(hills):  # mock hills never grow
+            self._hill_ids[max(y - radius, 0) : y + radius + 1,
+                           max(x - radius, 0) : x + radius + 1] = index
         n = 200 * len(hills)
         self._ants = np.zeros(n, dtype=ANT_DTYPE)
         owner = np.arange(n) % max(len(hills), 1)
@@ -162,6 +168,7 @@ class Simulation:
             "deaths_hazard": zeros(),
             "deaths_age": zeros(),
             "deaths_orphan": zeros(),
+            "deaths_starvation": zeros(),
             "colonies_alive": np.bincount(
                 self._colonies[self._colonies["alive"] != 0]["species"],
                 minlength=s,
@@ -577,6 +584,7 @@ class Simulation:
     def pheromones(self): return self._ro(self._pher)
     def ants(self): return self._ro(self._ants)
     def colonies(self): return self._ro(self._colonies)
+    def hill_ids(self): return self._ro(self._hill_ids)
 
     def traffic(self):
         return self._ro(self._heatmap("traffic", self._traffic))

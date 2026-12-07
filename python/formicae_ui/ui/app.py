@@ -7,7 +7,7 @@ from pathlib import Path
 from formicae_ui.analytics import Analytics
 from formicae_ui.types import Channel
 from formicae_ui.ui.camera import Camera
-from formicae_ui.ui.panels import ControlPanel, InspectorPanel
+from formicae_ui.ui.panels import STARVING_COLOR, ControlPanel, InspectorPanel
 from formicae_ui.ui.renderer import (
     SPECIES_CASTE_COLORS,
     SPECIES_COLORS,
@@ -107,8 +107,7 @@ class App:
         map_h, map_w = self.map_data["terrain"].shape
         fit = min(camera.viewport_w / map_w, camera.viewport_h / map_h)
         camera.zoom = max(camera.min_zoom, fit)
-        hill_radius = int(self.config.get("colony", {}).get("hill_radius", 2))
-        renderer = Renderer(screen, camera, hill_radius=hill_radius)
+        renderer = Renderer(screen, camera)
         self._renderer = renderer
         font = pygame.font.Font(None, 22)
         font_small = pygame.font.Font(None, 18)
@@ -253,7 +252,8 @@ class App:
                 pygame.draw.rect(screen, _health_color(fraction), filled)
                 text = f"E {float(c['stored_energy']):.0f}  pop {int(c['population'])}"
                 text_x = bar_x + COLONY_BAR_WIDTH + 6
-                screen.blit(font_small.render(text, True, TEXT_COLOR), (text_x, y))
+                text_color = STARVING_COLOR if c["starving"] else TEXT_COLOR
+                screen.blit(font_small.render(text, True, text_color), (text_x, y))
             y += 16
         if len(colonies) > len(shown):
             more = f"+{len(colonies) - len(shown)} more (inspect a hill)"

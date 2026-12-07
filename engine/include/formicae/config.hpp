@@ -86,6 +86,9 @@ struct CasteDef {
     float a_home_mul = 1, a_food_mul = 1;
     float danger_k_add = 0;
     int defend_while_carrying = -1; // -1 inherit, 0 no, 1 yes
+    // Adaptive spawn weights (spec 7.6): added to caste_ratio[c] scaled by the colony's war and
+    // famine pressure (each in [0, 1]). 0 keeps the caste's weight fixed.
+    float war_weight = 0, famine_weight = 0;
 };
 
 struct PheromoneParams {
@@ -125,12 +128,34 @@ struct FoodParams {
 };
 
 struct ColonyParams {
-    int hill_radius = 2; // footprint is (2r+1)^2 cells
+    int hill_radius = 2; // starting footprint is (2r+1)^2 cells
     float max_health = 1000;
     float initial_energy = 600;
     uint32_t max_population = 30000;
     int spawn_cooldown = 2;  // ticks between two spawns
     float loot_density = 25; // energy per volume unit when a colony is destroyed
+    // Upkeep (spec 7.5): every tick a colony pays upkeep_rate x the spawn cost of each live ant,
+    // scaled by the share of its population above upkeep_free_population (young nests live off
+    // their reserves). When the store cannot pay, it is emptied and the colony starves: its ants
+    // lose starvation_loss x max_health per tick. Spawning keeps upkeep_reserve_ticks of upkeep
+    // in the store. upkeep_rate 0 disables upkeep.
+    float upkeep_rate = 0.0f;
+    float starvation_loss = 0.005f;
+    uint32_t upkeep_free_population = 0;
+    float upkeep_reserve_ticks = 100.0f;
+    // Adaptive castes (spec 7.6): recent combat losses, income and upkeep are decaying sums with
+    // time constant caste_adapt_tau ticks; war pressure is losses / (losses + war_ref).
+    float caste_adapt_tau = 500.0f;
+    float war_ref = 10.0f;
+    // Hill growth (spec 7.7): ring k (1-based) is added once population reaches
+    // hill_growth_population[k-1] and the store holds hill_growth_cost; each ring adds
+    // hill_ring_health to max_health and health. Empty list = fixed footprint.
+    std::vector<uint32_t> hill_growth_population;
+    float hill_growth_cost = 0.0f;
+    float hill_ring_health = 0.0f;
+    int max_hill_radius() const {
+        return hill_radius + static_cast<int>(hill_growth_population.size());
+    }
 };
 
 struct Config {

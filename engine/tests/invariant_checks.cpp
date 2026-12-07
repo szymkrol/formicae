@@ -49,10 +49,17 @@ std::vector<CasteDef> planned_castes() {
 
 Config stress_config() {
   Config cfg = base_config();
-  cfg.castes.assign(cfg.species.size(), planned_castes());
+  std::vector<CasteDef> castes = planned_castes();
+  castes[2].famine_weight = 0.5f;  // adaptive weights (spec 7.6) on top of the fixed ratio
+  castes[3].war_weight = 0.5f;
+  cfg.castes.assign(cfg.species.size(), castes);
   for (auto& s : cfg.species) s.caste_ratio = {0.4f, 0.2f, 0.25f, 0.15f};
   cfg.enable_heatmaps = true;
   cfg.movement.friendly_swap = true;
+  cfg.colony.upkeep_rate = 0.0002f;  // exercises starvation deaths and the store bookkeeping
+  cfg.colony.hill_growth_population = {15, 40};  // and hill growth with its energy cost
+  cfg.colony.hill_growth_cost = 100.0f;
+  cfg.colony.hill_ring_health = 200.0f;
   return cfg;
 }
 
@@ -126,13 +133,17 @@ void check_invariants(const Engine& e) {
     assert(std::isfinite(g.food_density[i]) && g.food_density[i] >= 0.0f);
     const int h = g.hill_at(i);
     assert(h == NO_HILL || colonies[h].alive);  // destroyed colonies leave no footprint
+    if (h != NO_HILL) {  // footprints stay inside the colony's current radius (spec 7.7)
+      const ColonyRecord& c = colonies[h];
+      assert(std::abs(g.x_of(i) - c.x) <= c.hill_radius && std::abs(g.y_of(i) - c.y) <= c.hill_radius);
+    }
   }
   assert(occupied == alive);
   for (float p : g.pher) assert(std::isfinite(p) && p >= 0.0f && p <= P_MAX);
 
   for (int s = 0; s < S; ++s) {
     const int64_t deaths = m.deaths_combat[s] + m.deaths_hazard[s] + m.deaths_age[s] +
-                           m.deaths_orphan[s];
+                           m.deaths_orphan[s] + m.deaths_starvation[s];
     assert(m.population[s] == live[s]);
     assert(m.births[s] - deaths == m.population[s]);
     int64_t by_caste = 0;
@@ -146,11 +157,18 @@ void check_invariants(const Engine& e) {
     for (const ColonyRecord& c : colonies) alive_colonies += c.alive && c.species == s;
     assert(m.colonies_alive[s] == alive_colonies);
     for (const auto* v : {&m.births, &m.kills, &m.deaths_combat, &m.deaths_hazard, &m.deaths_age,
-                          &m.deaths_orphan, &m.deliveries, &m.return_steps_sum})
+                          &m.deaths_orphan, &m.deaths_starvation, &m.deliveries,
+                          &m.return_steps_sum})
       assert((*v)[s] >= 0);
   }
   for (size_t c = 0; c < colonies.size(); ++c) {
     assert(colonies[c].population == live_colony[c]);
+    uint64_t by_caste = 0;
+    for (uint32_t n : e.colony_extra(static_cast<int>(c)).caste_population) by_caste += n;
+    assert(by_caste == colonies[c].population);
+    assert(colonies[c].alive || !colonies[c].starving);
+    assert(colonies[c].hill_radius >= e.config().colony.hill_radius &&
+           colonies[c].hill_radius <= e.config().colony.max_hill_radius());
     assert(colonies[c].stored_energy >= 0.0);
     assert(!colonies[c].alive || colonies[c].health > 0.0f);
   }

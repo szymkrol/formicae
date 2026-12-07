@@ -57,6 +57,17 @@ def test_views_are_read_only_with_expected_dtypes(sim):
         sim.terrain()[0, 0] = 1
 
 
+def test_hill_ids_match_the_colony_footprints(sim):
+    hills = sim.hill_ids()
+    assert hills.shape == (64, 64) and hills.dtype == np.int16
+    assert not hills.flags.writeable
+    for index, colony in enumerate(sim.colonies()):
+        x, y, r = int(colony["x"]), int(colony["y"]), int(colony["hill_radius"])
+        assert r == CONFIG["colony"]["hill_radius"]
+        assert hills[y, x] == index
+        assert np.all(hills[max(y - r, 0) : y + r + 1, max(x - r, 0) : x + r + 1] == index)
+
+
 def test_wrong_dtype_is_rejected(sim):
     bad = generate_map(1, 64, 64, 3, [0, 1, 2])
     bad["terrain"] = bad["terrain"].astype(np.int64)
@@ -67,7 +78,7 @@ def test_wrong_dtype_is_rejected(sim):
 def test_metrics_keys(sim):
     m = sim.metrics()
     for key in ("tick", "population", "births", "kills", "deaths_combat", "deaths_hazard",
-                "deaths_age", "deaths_orphan", "colonies_alive", "deliveries",
+                "deaths_age", "deaths_orphan", "deaths_starvation", "colonies_alive", "deliveries",
                 "return_steps_sum", "food_total_volume", "food_total_energy"):
         assert key in m
 
@@ -198,6 +209,27 @@ def test_heatmaps(sim):
         off.traffic()
     with pytest.raises(RuntimeError):
         off.combat_map()
+
+
+def test_real_engine_grows_hills_and_reports_new_colony_fields():
+    formicae = pytest.importorskip("formicae")
+    cfg = copy.deepcopy(CONFIG)
+    colony = cfg["colony"]
+    colony.update(initial_energy=5000, hill_radius=1, hill_growth_population=[5, 10],
+                  hill_growth_cost=50, hill_ring_health=250, upkeep_rate=0.0001)
+    sim = formicae.Simulation(cfg)
+    map_data = generate_map(42, 64, 64, 3, [0, 0, 0])  # allies only: every colony survives
+    sim.initialize(map_data)
+    sim.step(200)
+    colonies = np.array(sim.colonies())
+    assert np.all(colonies["hill_radius"] == 3)
+    assert np.all(colonies["max_health"] == colony["max_health"] + 2 * 250)
+    hills = np.array(sim.hill_ids())
+    for index, c in enumerate(colonies):
+        assert np.count_nonzero(hills == index) > 9  # grew past the 3x3 start
+        info = sim.cell_info(int(c["x"]), int(c["y"]))["colony"]
+        assert info["hill_radius"] == 3 and info["starving"] in (False, True)
+        assert len(info["caste_weights"]) == len(cfg["species"][int(c["species"])]["castes"])
 
 
 def test_population_per_caste(sim):

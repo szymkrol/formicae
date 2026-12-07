@@ -100,10 +100,9 @@ def heatmap_alpha(counts: np.ndarray) -> np.ndarray:
 
 
 class Renderer:
-    def __init__(self, screen, camera: Camera, hill_radius: int = 2):
+    def __init__(self, screen, camera: Camera):
         self.screen = screen
         self.camera = camera
-        self.hill_radius = hill_radius
         self._terrain_rgb: np.ndarray | None = None
         self._terrain_key: tuple[int, int, int] | None = None
 
@@ -134,15 +133,13 @@ class Renderer:
         img = self._terrain_crop(views.terrain, x0, y0, x1, y1)
         img[views.food_volume[y0:y1, x0:x1] > 0] = FOOD_COLOR
 
-        r = self.hill_radius
-        for c in views.colonies:
-            if not c["alive"]:
-                continue
-            cx, cy = int(c["x"]) - x0, int(c["y"]) - y0
-            xs, xe = max(cx - r, 0), min(cx + r + 1, x1 - x0)
-            ys, ye = max(cy - r, 0), min(cy + r + 1, y1 - y0)
-            if xs < xe and ys < ye:
-                img[ys:ye, xs:xe] = SPECIES_COLORS[int(c["species"])] // 2 + 40
+        # Footprints come from the engine's hill layer: hills grow ring by ring around obstacles
+        # (spec 7.7), and destroyed colonies are already cleared from it.
+        hills = views.hill_ids[y0:y1, x0:x1]
+        on_hill = hills >= 0
+        if on_hill.any():
+            species = views.colonies["species"].astype(np.intp) % len(SPECIES_COLORS)
+            img[on_hill] = (SPECIES_COLORS[species] // 2 + 40)[hills[on_hill]]
 
         if overlay.show_pheromones and views.pheromones.shape[0] > overlay.species:
             p = views.pheromones[overlay.species, int(overlay.channel), y0:y1, x0:x1]
@@ -204,6 +201,7 @@ class SimViews:
     pheromones: np.ndarray
     ants: np.ndarray
     colonies: np.ndarray
+    hill_ids: np.ndarray
     heat: np.ndarray | None = None  # traffic() or combat_map() when a heatmap overlay is on
 
     @classmethod
@@ -216,4 +214,4 @@ class SimViews:
         elif heatmap == "combat":
             heat = sim.combat_map()
         return cls(sim.terrain(), sim.food_volume(), sim.food_density(), sim.pheromones(),
-                   sim.ants(), sim.colonies(), heat)
+                   sim.ants(), sim.colonies(), sim.hill_ids(), heat)

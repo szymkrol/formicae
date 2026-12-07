@@ -460,6 +460,14 @@ void ant_update(Engine &e, int slot) {
             return;
         }
     }
+    // A colony whose store cannot pay upkeep starves all of its ants (spec 7.5).
+    if (e.colonies()[a.colony].starving) {
+        a.health -= e.config().colony.starvation_loss * st.max_health;
+        if (a.health <= 0.0f) {
+            e.kill_ant(slot, DeathCause::Starvation);
+            return;
+        }
+    }
 
     Grid &g = e.grid();
     const int cell = g.idx(a.x, a.y);
@@ -526,8 +534,10 @@ void ant_update(Engine &e, int slot) {
                on_friendly_hill(e, a, cell)) {
         e.metrics().deliveries[a.species] += 1;
         e.metrics().return_steps_sum[a.species] += a.trail_age;
-        e.colonies()[g.hill_at(cell)].stored_energy +=
-            static_cast<double>(a.carried_volume) * a.carried_density;
+        const int hill = g.hill_at(cell);
+        const double energy = static_cast<double>(a.carried_volume) * a.carried_density;
+        e.colonies()[hill].stored_energy += energy;
+        e.colony_extra(hill).recent_income += energy;  // feeds the caste feedback (spec 7.6)
         a.carried_volume = 0.0f;
         a.carried_density = 0.0f;
         a.state = static_cast<uint8_t>(AntState::Searching);

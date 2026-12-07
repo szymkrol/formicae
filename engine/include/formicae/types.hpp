@@ -8,6 +8,7 @@ constexpr int S_MAX = 8;        // maximum number of species
 constexpr int NUM_CHANNELS = 3; // HOME, FOOD, DANGER
 constexpr int MAX_CASTES = 4;   // castes per species (v1 uses only STANDARD = 0)
 constexpr float P_MAX = 1.0f;   // pheromone cap
+constexpr int MAX_HILL_RADIUS = 64; // largest footprint half-size, incl. growth (spec 7.7)
 
 constexpr int NO_ANT = -1;  // value of occupancy[] for a free cell
 constexpr int NO_HILL = -1; // value of hill_id[] outside any footprint
@@ -40,6 +41,6 @@ constexpr Dir opposite(Dir d) {
     return d == Dir::None ? Dir::None : static_cast<Dir>((static_cast<int>(d) + 2) & 3);
 }
 
-enum class DeathCause : uint8_t { Combat = 0, Hazard = 1, Age = 2, Orphan = 3 };
+enum class DeathCause : uint8_t { Combat = 0, Hazard = 1, Age = 2, Orphan = 3, Starvation = 4 };
 
 } // namespace formicae

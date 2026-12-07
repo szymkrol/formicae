@@ -24,7 +24,7 @@ namespace formicae {
 namespace {
 
 constexpr char MAGIC[4] = {'A', 'N', 'T', 'S'};
-constexpr uint32_t FORMAT_VERSION = 3;
+constexpr uint32_t FORMAT_VERSION = 4;
 
 class Writer {
   public:
@@ -228,6 +228,8 @@ template <class Ar, class T> void fields_caste(Ar &ar, T &c) {
     ar(c.a_food_mul);
     ar(c.danger_k_add);
     ar(c.defend_while_carrying);
+    ar(c.war_weight);
+    ar(c.famine_weight);
 }
 
 template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
@@ -286,6 +288,15 @@ template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
     ar(c.max_population);
     ar(c.spawn_cooldown);
     ar(c.loot_density);
+    ar(c.upkeep_rate);
+    ar(c.starvation_loss);
+    ar(c.upkeep_free_population);
+    ar(c.upkeep_reserve_ticks);
+    ar(c.caste_adapt_tau);
+    ar(c.war_ref);
+    ar(c.hill_growth_population);
+    ar(c.hill_growth_cost);
+    ar(c.hill_ring_health);
 }
 
 template <class Ar, class T> void fields_map(Ar &ar, T &map) {
@@ -306,6 +317,7 @@ template <class Ar, class T> void fields_metrics(Ar &ar, T &m) {
     ar(m.deaths_hazard);
     ar(m.deaths_age);
     ar(m.deaths_orphan);
+    ar(m.deaths_starvation);
     ar(m.colonies_alive);
     ar(m.deliveries);
     ar(m.return_steps_sum);
@@ -317,6 +329,10 @@ template <class Ar, class T> void fields_metrics(Ar &ar, T &m) {
 template <class Ar, class T> void fields_colony_extra(Ar &ar, T &x) {
     ar(x.spawn_cooldown);
     ar(x.caste_ratio);
+    ar(x.caste_population);
+    ar(x.recent_combat_losses);
+    ar(x.recent_income);
+    ar(x.recent_upkeep);
 }
 
 } // namespace
@@ -456,8 +472,17 @@ Engine Engine::load(const std::string &path) {
             hill.y >= H)
             r.fail("initial map has an invalid hill");
     for (const ColonyRecord &c : e.colonies_)
-        if (c.species >= S || c.x < 0 || c.x >= W || c.y < 0 || c.y >= H)
+        if (c.species >= S || c.x < 0 || c.x >= W || c.y < 0 || c.y >= H ||
+            c.hill_radius < e.cfg_.colony.hill_radius ||
+            c.hill_radius > e.cfg_.colony.max_hill_radius())
             r.fail("invalid colony record");
+    for (int i = 0; i < n_colonies; ++i) {
+        uint64_t by_caste = 0;
+        for (uint32_t count : e.colony_extra_[i].caste_population)
+            by_caste += count;
+        if (by_caste != e.colonies_[i].population)
+            r.fail("colony caste populations do not add up");
+    }
     for (const Ant &a : e.ants_)
         if (is_alive(a) && (a.species >= S || a.colony >= n_colonies || a.x < 0 || a.x >= W ||
                             a.y < 0 || a.y >= H ||
@@ -477,7 +502,7 @@ Engine Engine::load(const std::string &path) {
     for (const auto *v :
          {&e.metrics_.population, &e.metrics_.births, &e.metrics_.kills, &e.metrics_.deaths_combat,
           &e.metrics_.deaths_hazard, &e.metrics_.deaths_age, &e.metrics_.deaths_orphan,
-          &e.metrics_.colonies_alive, &e.metrics_.deliveries, &e.metrics_.return_steps_sum})
+          &e.metrics_.deaths_starvation, &e.metrics_.colonies_alive, &e.metrics_.deliveries, &e.metrics_.return_steps_sum})
         if (v->size() != static_cast<size_t>(S))
             r.fail("metrics do not match the species count");
     if (e.metrics_.population_caste.size() != static_cast<size_t>(S) * MAX_CASTES)

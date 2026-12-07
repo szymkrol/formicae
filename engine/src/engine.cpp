@@ -13,7 +13,8 @@ namespace formicae {
 
 void Metrics::resize(int species) {
     for (auto *v : {&population, &births, &kills, &deaths_combat, &deaths_hazard, &deaths_age,
-                    &deaths_orphan, &colonies_alive, &deliveries, &return_steps_sum})
+                    &deaths_orphan, &deaths_starvation, &colonies_alive, &deliveries,
+                    &return_steps_sum})
         v->assign(species, 0);
     population_caste.assign(static_cast<size_t>(species) * MAX_CASTES, 0);
 }
@@ -94,6 +95,7 @@ void Engine::place_hills(const std::vector<MapData::Hill> &hills) {
         c.y = static_cast<int16_t>(h.y);
         c.species = static_cast<uint8_t>(h.species);
         c.alive = 1;
+        c.hill_radius = static_cast<uint8_t>(r);
         const int idx = static_cast<int>(colonies_.size());
         colonies_.push_back(c);
         colony_extra_.emplace_back();
@@ -248,6 +250,7 @@ int Engine::spawn_ant(int colony, int caste, int cell) {
     a.food_y = -1;
     grid_.occupancy[cell] = slot;
     colonies_[colony].population += 1;
+    colony_extra_[colony].caste_population[a.caste] += 1;
     metrics_.population[a.species] += 1;
     metrics_.population_caste[a.species * MAX_CASTES + a.caste] += 1;
     metrics_.births[a.species] += 1;
@@ -260,6 +263,7 @@ void Engine::kill_ant(int slot, DeathCause cause, int killer_species) {
         return;
     grid_.occupancy[grid_.idx(a.x, a.y)] = NO_ANT;
     colonies_[a.colony].population -= 1;
+    colony_extra_[a.colony].caste_population[a.caste] -= 1;
     metrics_.population[a.species] -= 1;
     metrics_.population_caste[a.species * MAX_CASTES + a.caste] -= 1;
     // The ant keeps x, y, species, carried_* until on_ant_death() ran (pipeline step 4).

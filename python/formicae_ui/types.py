@@ -11,6 +11,7 @@ import numpy as np
 S_MAX = 8
 NUM_CHANNELS = 3
 MAX_CASTES = 4
+MAX_HILL_RADIUS = 64  # largest footprint half-size including growth (spec 7.7)
 
 
 class Terrain(IntEnum):
@@ -56,14 +57,15 @@ ANT_DTYPE = np.dtype(
 COLONY_DTYPE = np.dtype(
     {
         "names": ["stored_energy", "health", "max_health", "population", "x", "y", "species",
-                  "alive", "pad"],
-        "formats": ["<f8", "<f4", "<f4", "<u4", "<i2", "<i2", "u1", "u1", ("u1", (6,))],
-        "offsets": [0, 8, 12, 16, 20, 22, 24, 25, 26],
+                  "alive", "starving", "hill_radius", "pad"],
+        "formats": ["<f8", "<f4", "<f4", "<u4", "<i2", "<i2", "u1", "u1", "u1", "u1",
+                    ("u1", (4,))],
+        "offsets": [0, 8, 12, 16, 20, 22, 24, 25, 26, 27, 28],
         "itemsize": 32,
     }
 )
 
 METRIC_KEYS_PER_SPECIES = (
     "population", "births", "kills", "deaths_combat", "deaths_hazard", "deaths_age",
-    "deaths_orphan", "colonies_alive", "deliveries", "return_steps_sum",
+    "deaths_orphan", "deaths_starvation", "colonies_alive", "deliveries", "return_steps_sum",
 )

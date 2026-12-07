@@ -63,6 +63,7 @@ bool same_state(const Engine& a, const Engine& b) {
          same(ma.population, mb.population) && same(ma.births, mb.births) && same(ma.kills, mb.kills) &&
          same(ma.deaths_combat, mb.deaths_combat) && same(ma.deaths_hazard, mb.deaths_hazard) &&
          same(ma.deaths_age, mb.deaths_age) && same(ma.deaths_orphan, mb.deaths_orphan) &&
+         same(ma.deaths_starvation, mb.deaths_starvation) &&
          same(ma.colonies_alive, mb.colonies_alive) && same(ma.deliveries, mb.deliveries) &&
          same(ma.return_steps_sum, mb.return_steps_sum) &&
          ma.food_total_volume == mb.food_total_volume && ma.food_total_energy == mb.food_total_energy;

@@ -30,7 +30,8 @@ struct MapData {
 struct Metrics {
     uint64_t tick = 0;
     std::vector<int64_t> population, births, kills;
-    std::vector<int64_t> deaths_combat, deaths_hazard, deaths_age, deaths_orphan;
+    std::vector<int64_t> deaths_combat, deaths_hazard, deaths_age, deaths_orphan,
+        deaths_starvation;
     std::vector<int64_t> colonies_alive, deliveries, return_steps_sum;
     std::vector<int64_t> population_caste; // live ants, [species * MAX_CASTES + caste] (spec 5.2)
     double food_total_volume = 0, food_total_energy = 0;
@@ -75,6 +76,7 @@ class Engine {
     std::vector<ColonyRecord> &colonies() { return colonies_; }
     const std::vector<ColonyRecord> &colonies() const { return colonies_; }
     ColonyExtra &colony_extra(int i) { return colony_extra_[i]; }
+    const ColonyExtra &colony_extra(int i) const { return colony_extra_[i]; }
     const SpeciesTable &species_table() const { return species_table_; }
     const ResolvedStats &stats_of(const Ant &a) const {
         return species_table_.get(a.species, a.caste);

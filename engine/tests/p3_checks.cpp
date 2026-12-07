@@ -1,8 +1,10 @@
 // p3_checks.cpp - checks for M2 combat, colonies and food. Owner: P3. Same style as engine_smoke.cpp.
 #undef NDEBUG  // keep assert() active in Release builds, the checks are the whole point
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 
+#include "formicae/ai.hpp"
 #include "formicae/combat.hpp"
 #include "formicae/engine.hpp"
 
@@ -158,12 +160,199 @@ void test_food_spawning() {
 
 }  // namespace
 
+void test_upkeep_and_starvation() {
+  Config cfg = two_species_config();
+  CasteDef fighter;
+  fighter.name = "FIGHTER";
+  fighter.cost_mul = 2.0f;
+  cfg.castes = {{CasteDef{}, fighter}, {}};
+  cfg.colony.upkeep_rate = 0.01f;
+  cfg.colony.starvation_loss = 0.1f;
+  Engine e(cfg);
+  MapData m = open_map(32, 32);
+  m.colonies = {{8, 8, 0}};
+  e.initialize(m);
+  Grid& g = e.grid();
+  const int standard = e.spawn_ant(0, 0, g.idx(20, 20));
+  const int heavy = e.spawn_ant(0, 1, g.idx(22, 22));
+  assert(e.colony_extra(0).caste_population[0] == 1 && e.colony_extra(0).caste_population[1] == 1);
+
+  // Upkeep is priced per caste: 0.01 x (60 + 120) = 1.8 per tick.
+  ColonyRecord& c = e.colonies()[0];
+  c.stored_energy = 4.0;
+  colony_update(e, 0);
+  assert(std::abs(c.stored_energy - 2.2) < 1e-6 && !c.starving);
+  colony_update(e, 0);
+  assert(std::abs(c.stored_energy - 0.4) < 1e-6 && !c.starving);
+  colony_update(e, 0);  // cannot pay: the store is emptied and the colony starves
+  assert(c.stored_energy == 0.0 && c.starving);
+
+  ant_update(e, standard);
+  assert(std::abs(e.ants()[standard].health - 9.0f) < 1e-5f);  // 0.1 x max_health 10
+
+  // A delivery large enough to pay ends the famine on the next colony update (below spawn cost).
+  c.stored_energy = 50.0;
+  colony_update(e, 0);
+  assert(!c.starving);
+
+  // Starving ants die with their own cause and the colony stops paying for them.
+  c.stored_energy = 0.0;
+  e.ants()[standard].health = 0.5f;
+  e.ants()[heavy].health = 0.5f;
+  e.step(1);
+  assert(e.metrics().deaths_starvation[0] == 2 && c.population == 0);
+  assert(e.colony_extra(0).caste_population[0] == 0 && e.colony_extra(0).caste_population[1] == 0);
+}
+
+void test_upkeep_free_population_and_reserve() {
+  Config cfg = two_species_config();
+  cfg.colony.upkeep_rate = 0.01f;
+  cfg.colony.upkeep_free_population = 2;
+  cfg.colony.upkeep_reserve_ticks = 10.0f;
+  Engine e(cfg);
+  MapData m = open_map(32, 32);
+  m.colonies = {{8, 8, 0}};
+  e.initialize(m);
+  Grid& g = e.grid();
+  e.spawn_ant(0, 0, g.idx(20, 20));
+  e.spawn_ant(0, 0, g.idx(22, 22));
+  ColonyRecord& c = e.colonies()[0];
+
+  // Two ants are within the free allowance: no upkeep, no reserve, so a third is spawned.
+  c.stored_energy = 100.0;
+  colony_update(e, 0);
+  assert(c.population == 3 && std::abs(c.stored_energy - 40.0) < 1e-9);
+
+  // Three ants: only the share above the allowance pays, 0.01 x 180 x 1/3 = 0.6 per tick.
+  c.stored_energy = 1000.0;
+  colony_update(e, 0);  // still in cooldown
+  assert(std::abs(c.stored_energy - 999.4) < 1e-4);
+
+  // Spawning must leave 10 ticks of upkeep (6) on top of the cost (60) after paying this tick.
+  e.colony_extra(0).spawn_cooldown = 0;
+  c.stored_energy = 66.6 - 0.01;
+  colony_update(e, 0);
+  assert(c.population == 3);
+  e.colony_extra(0).spawn_cooldown = 0;
+  c.stored_energy = 66.6 + 0.01;
+  colony_update(e, 0);
+  assert(c.population == 4 && !c.starving);
+}
+
+void test_adaptive_caste_weights() {
+  Config cfg = two_species_config();
+  CasteDef gatherer, fighter;
+  gatherer.name = "GATHERER";
+  gatherer.famine_weight = 2.0f;
+  fighter.name = "FIGHTER";
+  fighter.war_weight = 3.0f;
+  cfg.castes = {{CasteDef{}, gatherer, fighter}, {}};
+  cfg.colony.war_ref = 10.0f;
+  cfg.colony.caste_adapt_tau = 100.0f;
+  Engine e(cfg);
+  MapData m = open_map(32, 32);
+  m.colonies = {{8, 8, 0}, {24, 24, 1}};
+  e.initialize(m);
+
+  // Calm and fed: the configured ratio [1, 0, 0] alone.
+  auto w = effective_caste_ratio(e, 0);
+  assert(w[0] == 1.0f && w[1] == 0.0f && w[2] == 0.0f && w[3] == 0.0f);
+
+  // Combat deaths of the colony's own ants raise war pressure: 10 losses = war_ref -> 0.5.
+  Grid& g = e.grid();
+  for (int k = 0; k < 10; ++k) {
+    const int slot = e.spawn_ant(0, 0, g.idx(12 + k, 20));
+    e.kill_ant(slot, DeathCause::Combat, 1);
+    on_ant_death(e, slot, DeathCause::Combat, 1);
+  }
+  w = effective_caste_ratio(e, 0);
+  assert(std::abs(w[2] - 1.5f) < 1e-6f && w[1] == 0.0f);
+
+  // Income covering a third of the upkeep owed -> famine pressure 0.25 -> GATHERER 2 x 0.25.
+  ColonyExtra& x = e.colony_extra(0);
+  x.recent_upkeep = 1.0;
+  x.recent_income = 3.0;
+  w = effective_caste_ratio(e, 0);
+  assert(std::abs(w[1] - 0.5f) < 1e-6f);
+
+  // The sums fade with time constant caste_adapt_tau.
+  x.recent_upkeep = x.recent_income = 0.0;
+  e.colonies()[0].stored_energy = 0.0;  // no spawn
+  colony_update(e, 0);
+  assert(std::abs(x.recent_combat_losses - 10.0f * 0.99f) < 1e-4f);
+
+  // A species without castes keeps its single caste.
+  w = effective_caste_ratio(e, 1);
+  assert(w[0] == 1.0f && w[1] == 0.0f);
+}
+
+int hill_cells(const Engine& e, int colony) {
+  int n = 0;
+  for (int16_t h : e.grid().hill_id) n += h == colony;
+  return n;
+}
+
+void test_hill_growth() {
+  Config cfg = two_species_config();
+  cfg.colony.hill_radius = 1;
+  cfg.colony.hill_growth_population = {3, 5};
+  cfg.colony.hill_growth_cost = 100.0f;
+  cfg.colony.hill_ring_health = 500.0f;
+  Engine e(cfg);
+  MapData m = open_map(40, 40);
+  m.colonies = {{16, 16, 0}, {34, 34, 1}};
+  // Obstacles on ring 3 of colony 0: rock, food, and (below) a hostile ant.
+  m.terrain[19 * 40 + 16] = static_cast<uint8_t>(Terrain::Rock);  // (16, 19)
+  m.food_volume[19 * 40 + 19] = 50.0f;                             // corner (19, 19)
+  m.food_density[19 * 40 + 19] = 20.0f;
+  e.initialize(m);
+  Grid& g = e.grid();
+  ColonyRecord& c = e.colonies()[0];
+  assert(c.hill_radius == 1 && hill_cells(e, 0) == 9);
+
+  for (int k = 0; k < 3; ++k) e.spawn_ant(0, 0, g.idx(25 + k, 5));
+  c.stored_energy = 50.0;  // populous enough but too poor
+  colony_update(e, 0);
+  assert(c.hill_radius == 1);
+
+  c.stored_energy = 150.0;  // the ring costs 100, leaving less than one ant's cost
+  colony_update(e, 0);
+  assert(c.hill_radius == 2 && hill_cells(e, 0) == 25);
+  assert(std::abs(c.stored_energy - 50.0) < 1e-9);
+  assert(c.max_health == 1500.0f && c.health == 1500.0f);
+
+  c.stored_energy = 150.0;
+  colony_update(e, 0);
+  assert(c.hill_radius == 2);  // ring 3 needs population 5
+
+  for (int k = 0; k < 2; ++k) e.spawn_ant(0, 0, g.idx(25 + k, 7));
+  e.spawn_ant(1, 0, g.idx(13, 16));  // hostile ant standing on ring 3
+  e.spawn_ant(0, 0, g.idx(16, 13));  // friendly ant on ring 3 does not block it
+  c.stored_energy = 150.0;            // the previous update spent energy on a spawn
+  colony_update(e, 0);
+  assert(c.hill_radius == 3);
+  assert(hill_cells(e, 0) == 49 - 3);  // rock, food and the hostile ant's cell stay outside
+  assert(g.hill_at(g.idx(16, 19)) == NO_HILL && g.hill_at(g.idx(19, 19)) == NO_HILL);
+  assert(g.hill_at(g.idx(13, 16)) == NO_HILL && g.hill_at(g.idx(16, 13)) == 0);
+
+  c.stored_energy = 1000.0;  // fully grown: no further rings
+  colony_update(e, 0);
+  assert(c.hill_radius == 3);
+
+  on_colony_destroyed(e, 0);
+  assert(hill_cells(e, 0) == 0);
+}
+
 int main() {
   test_spawning();
   test_hill_full_postpones();
   test_combat_and_counters();
   test_hill_destruction();
   test_food_spawning();
+  test_upkeep_and_starvation();
+  test_upkeep_free_population_and_reserve();
+  test_adaptive_caste_weights();
+  test_hill_growth();
   std::puts("p3_checks: OK");
   return 0;
 }

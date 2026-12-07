@@ -68,6 +68,18 @@ def test_unknown_nested_keys_are_reported():
         (("food", "volume_min"), 250, "food.volume_min"),
         (("food", "density_max"), 51, "food.density_max"),
         (("colony", "hill_radius"), -1, "colony.hill_radius"),
+        (("colony", "upkeep_rate"), -0.1, "colony.upkeep_rate"),
+        (("colony", "starvation_loss"), 1.5, "colony.starvation_loss"),
+        (("colony", "upkeep_free_population"), -1, "colony.upkeep_free_population"),
+        (("colony", "upkeep_reserve_ticks"), -1, "colony.upkeep_reserve_ticks"),
+        (("colony", "caste_adapt_tau"), 0.5, "colony.caste_adapt_tau"),
+        (("colony", "war_ref"), 0, "colony.war_ref"),
+        (("colony", "hill_growth_cost"), -1, "colony.hill_growth_cost"),
+        (("colony", "hill_ring_health"), -1, "colony.hill_ring_health"),
+        (("colony", "hill_growth_population"), 5, "colony.hill_growth_population"),
+        (("colony", "hill_growth_population"), [0], "colony.hill_growth_population[0]"),
+        (("colony", "hill_growth_population"), [50, 10], "colony.hill_growth_population[1]"),
+        (("colony", "hill_growth_population"), [1] * 63, "hill_growth_population entries"),
         (("seeds", "sim_seed"), -1, "seeds.sim_seed"),
         (("render", "window"), [1280, True], "render.window"),
         (("analytics", "sample_every_ticks"), 0, "analytics.sample_every_ticks"),
@@ -76,6 +88,8 @@ def test_unknown_nested_keys_are_reported():
         (("species", 0, "max_age"), 1.5, "species[0].max_age"),
         (("species", 0, "defend_while_carrying"), 1, "species[0].defend_while_carrying"),
         (("species", 0, "castes"), [{"speed_mul": -1}], "species[0].castes[0].speed_mul"),
+        (("species", 0, "castes"), [{"war_weight": -1}], "species[0].castes[0].war_weight"),
+        (("species", 0, "castes"), [{"famine_weight": -1}], "species[0].castes[0].famine_weight"),
     ],
 )
 def test_invalid_values_report_their_path(path, value, message):
@@ -319,16 +333,23 @@ def test_caste_scenario_spawns_every_caste():
 
 
 def test_default_caste_ratio_matches_a_config_without_castes():
-    """Spec 5.2 acceptance: castes with the default ratio [1, 0, 0, 0] change nothing."""
+    """Spec 5.2 acceptance: castes with the default ratio [1, 0, 0, 0] and no adaptive weights
+    (spec 7.6) change nothing."""
     formicae = pytest.importorskip("formicae")
     from formicae_ui.mapgen import generate_map
 
+    with_castes = valid_config()
+    for species in with_castes["species"]:
+        species["caste_ratio"] = [1, 0, 0, 0]
+        for caste in species["castes"]:
+            caste.pop("war_weight", None)
+            caste.pop("famine_weight", None)
     plain = valid_config()
     for species in plain["species"]:
         species.pop("castes")
         species.pop("caste_ratio")
     runs = []
-    for cfg in (valid_config(), plain):
+    for cfg in (with_castes, plain):
         sim = formicae.Simulation(cfg)
         sim.initialize(generate_map(42, 96, 96, 3, [0, 1, 2]))
         sim.step(600)

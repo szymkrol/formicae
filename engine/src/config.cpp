@@ -164,6 +164,8 @@ void Config::validate() const {
             finite(cpath + ".random_move_prob_add", cd.random_move_prob_add);
             finite(cpath + ".danger_k_add", cd.danger_k_add);
             within(cpath + ".defend_while_carrying", cd.defend_while_carrying, -1, 1);
+            at_least(cpath + ".war_weight", cd.war_weight, 0);
+            at_least(cpath + ".famine_weight", cd.famine_weight, 0);
         }
     }
 
@@ -207,12 +209,29 @@ void Config::validate() const {
         bad("food.density_min must be <= food.density_max");
 
     at_least("colony.hill_radius", colony.hill_radius, 0);
+    if (colony.max_hill_radius() > MAX_HILL_RADIUS)
+        bad("colony.hill_radius plus the number of hill_growth_population entries must be <= " +
+            std::to_string(MAX_HILL_RADIUS));
+    for (size_t k = 0; k < colony.hill_growth_population.size(); ++k) {
+        const std::string gpath = "colony.hill_growth_population[" + std::to_string(k) + "]";
+        if (colony.hill_growth_population[k] < 1)
+            bad(gpath + " must be >= 1");
+        if (k > 0 && colony.hill_growth_population[k] < colony.hill_growth_population[k - 1])
+            bad(gpath + " must not be smaller than the previous entry");
+    }
+    at_least("colony.hill_growth_cost", colony.hill_growth_cost, 0);
+    at_least("colony.hill_ring_health", colony.hill_ring_health, 0);
     above("colony.max_health", colony.max_health, 0);
     at_least("colony.initial_energy", colony.initial_energy, 0);
     if (colony.max_population < 1)
         bad("colony.max_population must be >= 1");
     within("colony.spawn_cooldown", colony.spawn_cooldown, 0, 255); // stored in a u8 cooldown
     above("colony.loot_density", colony.loot_density, 0);
+    within("colony.upkeep_rate", colony.upkeep_rate, 0, 1);
+    within("colony.starvation_loss", colony.starvation_loss, 0, 1);
+    at_least("colony.upkeep_reserve_ticks", colony.upkeep_reserve_ticks, 0);
+    at_least("colony.caste_adapt_tau", colony.caste_adapt_tau, 1);
+    above("colony.war_ref", colony.war_ref, 0);
 
     if (!problems.empty()) {
         std::string msg = "invalid config:";

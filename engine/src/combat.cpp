@@ -124,10 +124,14 @@ void on_ant_death(Engine& e, int slot, DeathCause cause, int killer_species) {
 
   Metrics& m = e.metrics();
   switch (cause) {
-    case DeathCause::Combat: ++m.deaths_combat[a.species]; break;
+    case DeathCause::Combat:
+      ++m.deaths_combat[a.species];
+      e.colony_extra(a.colony).recent_combat_losses += 1.0f;  // war pressure (spec 7.6)
+      break;
     case DeathCause::Hazard: ++m.deaths_hazard[a.species]; break;
     case DeathCause::Age:    ++m.deaths_age[a.species]; break;
     case DeathCause::Orphan: ++m.deaths_orphan[a.species]; break;
+    case DeathCause::Starvation: ++m.deaths_starvation[a.species]; break;
   }
   if (killer_species >= 0 && killer_species < static_cast<int>(m.kills.size())) ++m.kills[killer_species];
 }

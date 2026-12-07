@@ -16,7 +16,9 @@ struct ColonyRecord {
   int16_t x, y;           // 20, 22  center cell
   uint8_t species;        // 24
   uint8_t alive;          // 25
-  uint8_t pad[6];         // 26
+  uint8_t starving;       // 26  1 while the store cannot pay this tick's upkeep (7.5)
+  uint8_t hill_radius;    // 27  current footprint half-size, grows with the colony (7.7)
+  uint8_t pad[4];         // 28
 };
 static_assert(sizeof(ColonyRecord) == 32, "ColonyRecord must stay 32 bytes");
 
@@ -24,6 +26,13 @@ static_assert(sizeof(ColonyRecord) == 32, "ColonyRecord must stay 32 bytes");
 struct ColonyExtra {
   uint8_t spawn_cooldown = 0;
   std::array<float, MAX_CASTES> caste_ratio{1.f, 0.f, 0.f, 0.f};
+  // Live ants of this colony per caste; sums to ColonyRecord::population. Upkeep is priced per
+  // caste (7.5), so the engine keeps it current in spawn_ant() / kill_ant().
+  std::array<uint32_t, MAX_CASTES> caste_population{};
+  // Decaying sums over ~caste_adapt_tau ticks that drive the adaptive caste weights (7.6).
+  float recent_combat_losses = 0.0f;
+  double recent_income = 0.0;  // energy delivered
+  double recent_upkeep = 0.0;  // upkeep owed, whether or not it could be paid
 };
 
 }  // namespace formicae
@@ -34,8 +43,13 @@ struct ColonyExtra {
 namespace formicae {
 class Engine;
 
-// Pipeline step 2, once per live colony: spawn rule, cost, cooldown, free footprint cell (7.2).
+// Pipeline step 2, once per live colony: upkeep (7.5), hill growth (7.7), then the spawn rule
+// (7.2).
 void colony_update(Engine& e, int colony);
+
+// Spawn weights of `colony` right now: caste_ratio plus each caste's war_weight and
+// famine_weight scaled by the colony's war and famine pressure (7.6). Zero beyond caste_count.
+std::array<float, MAX_CASTES> effective_caste_ratio(const Engine& e, int colony);
 
 // Called when a colony's health drops to 0 or below: loot food, clear footprint (7.3).
 void on_colony_destroyed(Engine& e, int colony);

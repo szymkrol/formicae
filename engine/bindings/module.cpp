@@ -148,6 +148,8 @@ CasteDef caste_from_dict(const Section &s) {
     OPT(a_food_mul);
     OPT(danger_k_add);
     OPT(defend_while_carrying);
+    OPT(war_weight);
+    OPT(famine_weight);
 #undef OPT
     return c;
 }
@@ -227,7 +229,8 @@ Config config_from_dict(const py::dict &d) {
                 Section(reader, c, caste_path,
                         {"name", "max_health_mul", "damage_mul", "armor_mul", "speed_mul",
                          "carry_mul", "cost_mul", "random_move_prob_add", "a_home_mul",
-                         "a_food_mul", "danger_k_add", "defend_while_carrying"})));
+                         "a_food_mul", "danger_k_add", "defend_while_carrying", "war_weight",
+                         "famine_weight"})));
         });
         cfg.castes.push_back(castes);
     });
@@ -290,7 +293,10 @@ Config config_from_dict(const py::dict &d) {
     if (root.has("colony")) {
         const Section c(reader, root.at("colony"), "colony",
                         {"hill_radius", "max_health", "initial_energy", "max_population",
-                         "spawn_cooldown", "loot_density"});
+                         "spawn_cooldown", "loot_density", "upkeep_rate", "starvation_loss",
+                         "upkeep_free_population", "upkeep_reserve_ticks", "caste_adapt_tau",
+                         "war_ref", "hill_growth_population",
+                         "hill_growth_cost", "hill_ring_health"});
         ColonyParams &cp = cfg.colony;
 #define OPT(n) c.get(#n, cp.n)
         OPT(hill_radius);
@@ -299,6 +305,15 @@ Config config_from_dict(const py::dict &d) {
         OPT(max_population);
         OPT(spawn_cooldown);
         OPT(loot_density);
+        OPT(upkeep_rate);
+        OPT(starvation_loss);
+        OPT(upkeep_free_population);
+        OPT(upkeep_reserve_ticks);
+        OPT(caste_adapt_tau);
+        OPT(war_ref);
+        OPT(hill_growth_population);
+        OPT(hill_growth_cost);
+        OPT(hill_ring_health);
 #undef OPT
     }
 
@@ -451,6 +466,9 @@ class Simulation {
     py::array combat_map(py::object self) {
         return heatmap(engine_.grid().combat, "combat_map", self);
     }
+    py::array hill_ids(py::object self) {
+        return view(engine_.grid().hill_id.data(), {H(), W()}, self);
+    }
     py::array colonies(py::object self) {
         return view(engine_.colonies().data(),
                     {static_cast<py::ssize_t>(engine_.colonies().size())}, self);
@@ -471,6 +489,7 @@ class Simulation {
         d["deaths_hazard"] = copy(m.deaths_hazard);
         d["deaths_age"] = copy(m.deaths_age);
         d["deaths_orphan"] = copy(m.deaths_orphan);
+        d["deaths_starvation"] = copy(m.deaths_starvation);
         d["colonies_alive"] = copy(m.colonies_alive);
         d["deliveries"] = copy(m.deliveries);
         d["return_steps_sum"] = copy(m.return_steps_sum);
@@ -529,6 +548,11 @@ class Simulation {
             cd["max_health"] = c.max_health;
             cd["stored_energy"] = c.stored_energy;
             cd["population"] = c.population;
+            cd["starving"] = c.starving != 0;
+            cd["hill_radius"] = c.hill_radius;
+            const int castes = engine_.species_table().caste_count(c.species);
+            const auto ratio = effective_caste_ratio(engine_, h);
+            cd["caste_weights"] = std::vector<float>(ratio.begin(), ratio.begin() + castes);
             d["colony"] = cd;
         }
         return d;
@@ -575,7 +599,7 @@ PYBIND11_MODULE(formicae, m) {
                          timer, explore_timer, fidelity_fail, heading, health, carried_volume,
                          carried_density, move_acc, food_x, food_y);
     PYBIND11_NUMPY_DTYPE(ColonyRecord, stored_energy, health, max_health, population, x, y, species,
-                         alive, pad);
+                         alive, starving, hill_radius, pad);
 
     py::class_<Simulation>(m, "Simulation")
         .def(py::init<const py::dict &>(), py::arg("config"))
@@ -603,6 +627,7 @@ PYBIND11_MODULE(formicae, m) {
              [](py::object self) { return self.cast<Simulation &>().pheromones(self); })
         .def("ants", [](py::object self) { return self.cast<Simulation &>().ants(self); })
         .def("colonies", [](py::object self) { return self.cast<Simulation &>().colonies(self); })
+        .def("hill_ids", [](py::object self) { return self.cast<Simulation &>().hill_ids(self); })
         .def("traffic", [](py::object self) { return self.cast<Simulation &>().traffic(self); })
         .def("combat_map",
              [](py::object self) { return self.cast<Simulation &>().combat_map(self); });

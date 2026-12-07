@@ -75,6 +75,13 @@ def test_unknown_nested_keys_are_reported():
         (("colony", "caste_adapt_tau"), 0.5, "colony.caste_adapt_tau"),
         (("colony", "war_ref"), 0, "colony.war_ref"),
         (("colony", "hill_growth_cost"), -1, "colony.hill_growth_cost"),
+        (("colony", "found_energy"), -1, "colony.found_energy"),
+        (("colony", "found_endowment"), 0, "colony.found_endowment"),
+        (("colony", "found_cooldown"), -1, "colony.found_cooldown"),
+        (("colony", "found_min_distance"), 0, "colony.found_min_distance"),
+        (("colony", "found_enemy_distance"), -1, "colony.found_enemy_distance"),
+        (("colony", "found_max_ticks"), 70000, "colony.found_max_ticks"),
+        (("colony", "max_colonies"), 0, "colony.max_colonies"),
         (("colony", "hill_ring_health"), -1, "colony.hill_ring_health"),
         (("colony", "hill_growth_population"), 5, "colony.hill_growth_population"),
         (("colony", "hill_growth_population"), [0], "colony.hill_growth_population[0]"),
@@ -355,3 +362,20 @@ def test_default_caste_ratio_matches_a_config_without_castes():
         sim.step(600)
         runs.append((sim.ants().tobytes(), sim.pheromones().tobytes(), sim.colonies().tobytes()))
     assert runs[0] == runs[1]
+
+
+def test_founding_cross_checks():
+    cfg = valid_config()
+    cfg["colony"].update(found_energy=500, found_endowment=800,
+                         found_min_distance=50, found_max_distance=20)
+    problems = validate_config(cfg)
+    assert "colony.found_endowment must be <= colony.found_energy" in problems
+    assert "colony.found_min_distance must be <= colony.found_max_distance" in problems
+
+
+def test_colony_slots_cover_founded_colonies():
+    from formicae_ui.config import colony_slots
+
+    assert colony_slots({}, 3) == 3
+    assert colony_slots({"found_energy": 0, "max_colonies": 20}, 3) == 3
+    assert colony_slots({"found_energy": 100, "max_colonies": 20}, 3) == 20

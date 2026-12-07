@@ -232,6 +232,39 @@ def test_real_engine_grows_hills_and_reports_new_colony_fields():
         assert len(info["caste_weights"]) == len(cfg["species"][int(c["species"])]["castes"])
 
 
+def test_real_engine_founds_colonies_and_analytics_follow():
+    formicae = pytest.importorskip("formicae")
+    from formicae_ui.analytics import Analytics
+    from formicae_ui.config import colony_slots
+    from formicae_ui.types import AntState
+    from formicae_ui.ui.renderer import ant_colors
+
+    cfg = copy.deepcopy(CONFIG)
+    cfg["colony"].update(initial_energy=4000, found_energy=1000, found_endowment=500,
+                         found_min_population=10, found_cooldown=100, found_min_distance=15,
+                         found_max_distance=30, found_enemy_distance=10, found_max_ticks=600,
+                         max_colonies=6)
+    sim = formicae.Simulation(cfg)
+    map_data = generate_map(42, 96, 96, 3, [0, 0, 0])  # allies only: no raids on founders
+    sim.initialize(map_data)
+    analytics = Analytics(len(cfg["species"]), colony_slots(cfg["colony"], 3))
+    seen_founder = False
+    for _ in range(60):
+        sim.step(25)
+        ants = sim.ants()
+        seen_founder |= bool(np.any(ants["state"] == AntState.FOUNDING))
+        assert ant_colors(ants[ants["state"] != AntState.DEAD], True).shape[1] == 3
+        analytics.record(sim.metrics(), sim.colonies())
+    colonies = np.array(sim.colonies())
+    founded = int(sim.metrics()["colonies_founded"].sum())
+    assert seen_founder and founded > 0 and len(colonies) == 3 + founded <= 6
+    hills = np.array(sim.hill_ids())
+    for index in range(3, len(colonies)):
+        if colonies[index]["alive"]:
+            assert hills[colonies[index]["y"], colonies[index]["x"]] == index
+    assert not np.isnan(analytics.series("energy")[-1, : len(colonies)]).any()
+
+
 def test_population_per_caste(sim):
     sim.step(50)
     m = sim.metrics()

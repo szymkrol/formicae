@@ -33,6 +33,7 @@ struct Metrics {
     std::vector<int64_t> deaths_combat, deaths_hazard, deaths_age, deaths_orphan,
         deaths_starvation;
     std::vector<int64_t> colonies_alive, deliveries, return_steps_sum;
+    std::vector<int64_t> colonies_founded; // colonies created by founders (spec 7.8)
     std::vector<int64_t> population_caste; // live ants, [species * MAX_CASTES + caste] (spec 5.2)
     double food_total_volume = 0, food_total_energy = 0;
     void resize(int species);
@@ -93,6 +94,11 @@ class Engine {
     // Marks the ant dead now (state = Dead, cell freed) and queues on_ant_death() for pipeline
     // step 4.
     void kill_ant(int slot, DeathCause cause, int killer_species = -1);
+    // Appends a live colony centered on (x, y) with `energy` in store (spec 7.8); claims only
+    // footprint cells that belong to no hill. Returns its index, or -1 at colony.max_colonies.
+    int add_colony(int x, int y, int species, double energy);
+    // Moves a live ant to another colony of its species, keeping all population counters right.
+    void reassign_ant(int slot, int colony);
     // Adds food to a cell, merging density volume-weighted.
     void add_food(int cell, float volume, float density);
     void deposit(int species, Channel ch, int cell, float amount) {
@@ -121,6 +127,7 @@ class Engine {
 
     void build_derived_layers();
     void place_hills(const std::vector<MapData::Hill> &hills);
+    int push_colony(int x, int y, int species, double energy); // record + extra + counter
 
     void rebuild_decay_factors();
     // Writes every piece of state that a snapshot stores, in file order (io.cpp).

@@ -64,6 +64,7 @@ bool same_state(const Engine& a, const Engine& b) {
          same(ma.deaths_combat, mb.deaths_combat) && same(ma.deaths_hazard, mb.deaths_hazard) &&
          same(ma.deaths_age, mb.deaths_age) && same(ma.deaths_orphan, mb.deaths_orphan) &&
          same(ma.deaths_starvation, mb.deaths_starvation) &&
+         same(ma.colonies_founded, mb.colonies_founded) &&
          same(ma.colonies_alive, mb.colonies_alive) && same(ma.deliveries, mb.deliveries) &&
          same(ma.return_steps_sum, mb.return_steps_sum) &&
          ma.food_total_volume == mb.food_total_volume && ma.food_total_energy == mb.food_total_energy;
@@ -112,6 +113,41 @@ void test_round_trip_continues_identically() {
   a.reset();
   b.reset();
   assert(b.tick() == 0 && same_state(a, b));
+  std::filesystem::remove(path);
+}
+
+// Upkeep, hill growth and founding (spec 7.5-7.8) keep extra colony state, and founding appends
+// colonies mid-run: all of it must survive a snapshot, and reset() must drop founded colonies.
+void test_round_trip_with_colony_life_cycle() {
+  const std::string path = temp_path("formicae_io_colonies.ants");
+  Config cfg = three_species_config();
+  cfg.colony.initial_energy = 3000.0f;
+  cfg.colony.upkeep_rate = 0.0002f;
+  cfg.colony.hill_growth_population = {10, 30};
+  cfg.colony.hill_growth_cost = 100.0f;
+  cfg.colony.found_energy = 800.0f;
+  cfg.colony.found_endowment = 300.0f;
+  cfg.colony.found_min_population = 10;
+  cfg.colony.found_cooldown = 200;
+  cfg.colony.found_min_distance = 10;
+  cfg.colony.found_max_distance = 20;
+  cfg.colony.found_enemy_distance = 8;
+  cfg.colony.max_colonies = 8;
+  Engine a(cfg);
+  a.initialize(test_map());
+  const size_t initial = a.colonies().size();
+  a.step(1500);
+  assert(a.colonies().size() > initial);  // the run founded at least one colony
+  a.save(path);
+
+  Engine b = Engine::load(path);
+  assert(same_state(a, b) && a.state_hash() == b.state_hash());
+  a.step(700);
+  b.step(700);
+  assert(same_state(a, b));
+
+  b.reset();
+  assert(b.colonies().size() == initial && b.metrics().colonies_founded[0] == 0);
   std::filesystem::remove(path);
 }
 
@@ -168,6 +204,7 @@ void test_rejects_bad_files() {
 
 int main() {
   test_round_trip_continues_identically();
+  test_round_trip_with_colony_life_cycle();
   test_save_requires_initialize();
   test_rejects_bad_files();
   std::puts("io_checks: OK");

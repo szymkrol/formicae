@@ -25,6 +25,7 @@ add_library(formicae_engine STATIC
         engine/src/species.cpp
         engine/src/ai.cpp
         engine/src/colony.cpp
+        engine/src/founding.cpp
         engine/src/combat.cpp
 )
 target_include_directories(formicae_engine PUBLIC engine/include)

@@ -12,6 +12,7 @@ S_MAX = 8
 NUM_CHANNELS = 3
 MAX_CASTES = 4
 MAX_HILL_RADIUS = 64  # largest footprint half-size including growth (spec 7.7)
+MAX_COLONIES = 4096  # cap of colony.max_colonies (spec 7.8)
 
 
 class Terrain(IntEnum):
@@ -35,6 +36,7 @@ class AntState(IntEnum):
     RETURNING = 1
     FIGHTING = 2
     FLEEING = 3
+    FOUNDING = 4
     DEAD = 255
 
 
@@ -68,4 +70,5 @@ COLONY_DTYPE = np.dtype(
 METRIC_KEYS_PER_SPECIES = (
     "population", "births", "kills", "deaths_combat", "deaths_hazard", "deaths_age",
     "deaths_orphan", "deaths_starvation", "colonies_alive", "deliveries", "return_steps_sum",
+    "colonies_founded",
 )

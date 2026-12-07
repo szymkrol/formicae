@@ -296,7 +296,10 @@ Config config_from_dict(const py::dict &d) {
                          "spawn_cooldown", "loot_density", "upkeep_rate", "starvation_loss",
                          "upkeep_free_population", "upkeep_reserve_ticks", "caste_adapt_tau",
                          "war_ref", "hill_growth_population",
-                         "hill_growth_cost", "hill_ring_health"});
+                         "hill_growth_cost", "hill_ring_health", "found_energy",
+                         "found_endowment", "found_min_population", "found_cooldown",
+                         "found_min_distance", "found_max_distance", "found_enemy_distance",
+                         "found_max_ticks", "max_colonies"});
         ColonyParams &cp = cfg.colony;
 #define OPT(n) c.get(#n, cp.n)
         OPT(hill_radius);
@@ -314,6 +317,15 @@ Config config_from_dict(const py::dict &d) {
         OPT(hill_growth_population);
         OPT(hill_growth_cost);
         OPT(hill_ring_health);
+        OPT(found_energy);
+        OPT(found_endowment);
+        OPT(found_min_population);
+        OPT(found_cooldown);
+        OPT(found_min_distance);
+        OPT(found_max_distance);
+        OPT(found_enemy_distance);
+        OPT(found_max_ticks);
+        OPT(max_colonies);
 #undef OPT
     }
 
@@ -493,6 +505,7 @@ class Simulation {
         d["colonies_alive"] = copy(m.colonies_alive);
         d["deliveries"] = copy(m.deliveries);
         d["return_steps_sum"] = copy(m.return_steps_sum);
+        d["colonies_founded"] = copy(m.colonies_founded);
         py::array_t<int64_t> by_caste({static_cast<py::ssize_t>(m.population.size()),
                                        static_cast<py::ssize_t>(MAX_CASTES)});
         std::copy(m.population_caste.begin(), m.population_caste.end(), by_caste.mutable_data());

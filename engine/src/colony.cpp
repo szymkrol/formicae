@@ -1,9 +1,10 @@
-// colony.cpp - colony lifecycle (spec sections 7.2, 7.3, 7.5-7.7). Owner: P3 (M2).
+// colony.cpp - colony lifecycle (spec sections 7.2, 7.3, 7.5-7.8). Owner: P3 (M2).
 #include "formicae/colony.hpp"
 
 #include <algorithm>
 
 #include "formicae/engine.hpp"
+#include "formicae/founding.hpp"
 
 namespace formicae {
 
@@ -43,27 +44,6 @@ void decay_caste_feedback(Engine& e, ColonyExtra& extra) {
   extra.recent_combat_losses *= keep;
   extra.recent_income *= keep;
   extra.recent_upkeep *= keep;
-}
-
-// First free footprint cell, scanning from a random offset (spec 7.2). -1 when the hill is full.
-int find_free_footprint_cell(Engine& e, int colony_index) {
-  const Grid& g = e.grid();
-  const ColonyRecord& colony = e.colonies()[colony_index];
-  const int r = colony.hill_radius;
-  const int side = 2 * r + 1;
-  const int total = side * side;
-
-  const int offset = e.rng().next_int(total);
-  for (int k = 0; k < total; ++k) {
-    const int n = (offset + k) % total;
-    const int x = colony.x - r + n % side;
-    const int y = colony.y - r + n / side;
-    if (!g.in_bounds(x, y)) continue;
-    const int cell = g.idx(x, y);
-    // hill_at() check: footprints of two colonies may overlap or be clipped by the map edge.
-    if (g.hill_at(cell) == colony_index && g.is_passable(cell) && g.occupant(cell) == NO_ANT) return cell;
-  }
-  return -1;
 }
 
 // Whether ring cell `cell` may join the footprint of `colony` (spec 7.7): passable, no hazard, no
@@ -151,6 +131,26 @@ void pay_upkeep(Engine& e, int colony, double upkeep) {
 
 }  // namespace
 
+int find_free_footprint_cell(Engine& e, int colony_index) {
+  const Grid& g = e.grid();
+  const ColonyRecord& colony = e.colonies()[colony_index];
+  const int r = colony.hill_radius;
+  const int side = 2 * r + 1;
+  const int total = side * side;
+
+  const int offset = e.rng().next_int(total);
+  for (int k = 0; k < total; ++k) {
+    const int n = (offset + k) % total;
+    const int x = colony.x - r + n % side;
+    const int y = colony.y - r + n / side;
+    if (!g.in_bounds(x, y)) continue;
+    const int cell = g.idx(x, y);
+    // hill_at() check: footprints of two colonies may overlap or be clipped by the map edge.
+    if (g.hill_at(cell) == colony_index && g.is_passable(cell) && g.occupant(cell) == NO_ANT) return cell;
+  }
+  return -1;
+}
+
 std::array<float, MAX_CASTES> effective_caste_ratio(const Engine& e, int colony) {
   const ColonyRecord& c = e.colonies()[colony];
   const ColonyExtra& extra = e.colony_extra(colony);
@@ -182,6 +182,7 @@ void colony_update(Engine& e, int colony) {
   const double upkeep = colony_upkeep(e, colony);
   pay_upkeep(e, colony, upkeep);
   grow_hill(e, colony);
+  if (try_send_founder(e, colony)) return;  // the founder used this tick's spawn (7.8)
 
   if (extra.spawn_cooldown > 0) {
     --extra.spawn_cooldown;

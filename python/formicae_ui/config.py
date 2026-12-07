@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from formicae_ui.types import MAX_CASTES, MAX_HILL_RADIUS, S_MAX
+from formicae_ui.types import MAX_CASTES, MAX_COLONIES, MAX_HILL_RADIUS, S_MAX
 
 SECTIONS = {
     "world",
@@ -71,6 +71,15 @@ SECTION_KEYS = {
         "hill_growth_population",
         "hill_growth_cost",
         "hill_ring_health",
+        "found_energy",
+        "found_endowment",
+        "found_min_population",
+        "found_cooldown",
+        "found_min_distance",
+        "found_max_distance",
+        "found_enemy_distance",
+        "found_max_ticks",
+        "max_colonies",
     },
     "seeds": {"sim_seed"},
     "render": {"window", "sidebar_width", "target_fps"},
@@ -357,6 +366,7 @@ def validate_config(cfg: Any) -> list[str]:
         for key in ("hill_growth_cost", "hill_ring_health"):
             _check_number_range(colony, key, f"colony.{key}", problems, 0, None)
         _check_hill_growth(colony, problems)
+        _check_founding(colony, problems)
 
     seeds = cfg.get("seeds")
     if isinstance(seeds, dict):
@@ -526,6 +536,40 @@ def _check_hill_growth(colony: dict, problems: list[str]) -> None:
             "colony.hill_radius plus the number of hill_growth_population entries must be "
             f"<= {MAX_HILL_RADIUS}"
         )
+
+
+def _check_founding(colony: dict, problems: list[str]) -> None:
+    """Colony founding keys (spec 7.8)."""
+    _check_number_range(colony, "found_energy", "colony.found_energy", problems, 0, None)
+    _check_number_range(
+        colony, "found_endowment", "colony.found_endowment", problems, 0, None,
+        low_inclusive=False,
+    )
+    for key, low, high in (
+        ("found_min_population", 0, 2**32 - 1),
+        ("found_cooldown", 0, 1_000_000),
+        ("found_min_distance", 1, 4096),
+        ("found_max_distance", 1, 4096),
+        ("found_enemy_distance", 0, 4096),
+        ("found_max_ticks", 1, 65535),
+        ("max_colonies", 1, MAX_COLONIES),
+    ):
+        _check_int_range(colony, key, f"colony.{key}", problems, low, high)
+    _check_order(colony, "found_min_distance", "found_max_distance", "colony", problems)
+    energy, endowment = colony.get("found_energy", 0), colony.get("found_endowment", 1000)
+    if (
+        _is_finite_number(energy) and _is_finite_number(endowment)
+        and energy > 0 and endowment > energy
+    ):
+        problems.append("colony.found_endowment must be <= colony.found_energy")
+
+
+def colony_slots(colony: dict, n_map_hills: int) -> int:
+    """Upper bound on the number of colonies in a run: the map's hills, or colony.max_colonies
+    when founding is enabled (spec 7.8). Sizes per-colony analytics columns."""
+    if colony.get("found_energy", 0) > 0:
+        return max(n_map_hills, int(colony.get("max_colonies", 32)))
+    return n_map_hills
 
 
 def max_hill_radius(colony: dict) -> int:

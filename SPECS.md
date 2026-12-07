@@ -56,7 +56,7 @@ Max species `S_MAX = 8`; arrays sized by the number of species in the config.
 Fixed timestep: the engine knows nothing about wall-clock time. One `step()`:
 
 1. `spawn_food()` (§7.3)
-2. `colony_update()` for every live colony (spawn ants, §7.2)
+2. `colony_update()` for every live colony (upkeep, hill growth, founding, spawn ants; §7.2, §7.5–7.8)
 3. `ant_update()` for every live ant, **sequentially and in place**; the iteration direction alternates every tick (forward/backward) to avoid bias. Sequential updates make the one-ant-per-cell rule trivial: occupancy is always current, no conflict resolution needed.
 4. `cleanup_dead()`: free slots, drop carried food, alarm deposits
 5. `pheromone_update()`: optional diffusion, then decay
@@ -183,7 +183,7 @@ Global constants shared by all species (configurable): `ε = 0.05` (floor added 
 
 ### 5.3 State machine
 
-States: `SEARCHING=0, RETURNING=1, FIGHTING=2, FLEEING=3, DEAD=255`. Rules are evaluated top-down every tick; the first match wins and the ant performs **one action** per tick (attack, or pick up/deliver, or move).
+States: `SEARCHING=0, RETURNING=1, FIGHTING=2, FLEEING=3, FOUNDING=4, DEAD=255`. A FOUNDING ant (§7.8) runs priorities 1–2 and then only the founder rule; it never fights, flees, forages or deposits pheromones. Rules are evaluated top-down every tick; the first match wins and the ant performs **one action** per tick (attack, or pick up/deliver, or move).
 
 | Pri | Condition | Action → next state |
 | --- | --- | --- |
@@ -273,7 +273,7 @@ Because deposits fade with `trail_age`, a trail is strongest near its source and
 
 ### 7.1 Colony
 
-A colony is the home base of one species: it stores energy, produces ants and can be destroyed. Colonies live in a fixed array and are never removed, so a colony index stays valid for the whole run, even after the colony dies.
+A colony is the home base of one species: it stores energy, produces ants and can be destroyed. Colonies live in one array and are never removed, so a colony index stays valid for the whole run, even after the colony dies. The map's hills come first; founded colonies (§7.8) are appended, up to `colony.max_colonies` in total (dead ones included). The array is reserved at initialize, so founding does not allocate inside `step()`.
 
 | Field | Type | Meaning | Default | In `colonies()` |
 | --- | --- | --- | --- | --- |
@@ -289,6 +289,7 @@ A colony is the home base of one species: it stores energy, produces ants and ca
 | `spawn_cooldown` | u8 | Ticks until the next ant may be spawned | 0 | no |
 | `caste_ratio[4]` | f32 | Spawn weights per caste (§5.2) | `[1, 0, 0, 0]` | no |
 | `caste_population[4]` | u32 | Live ants of this colony per caste; sums to `population` | 0 | no |
+| `found_cooldown` | u32 | Ticks until the colony may send its next founder (§7.8) | 0 | no |
 | `recent_combat_losses`, `recent_income`, `recent_upkeep` | f32, f64, f64 | Decaying sums behind the adaptive caste weights (§7.6) | 0 | no |
 
 Every hill starts as a full square of half-size `colony.hill_radius` (default 2, a 5×5 square). Each colony then tracks its own `hill_radius`, which grows ring by ring (§7.7). The `hill_id` layer is the authoritative footprint; it need not be a full square.
@@ -343,6 +344,23 @@ The trade-off: growth competes with spawning for energy, and gives more spawn ce
 | `hill_growth_population` | non-decreasing ints ≥ 1 | `[]` (no growth) | Population needed for each extra ring; `hill_radius + len ≤ 64` |
 | `hill_growth_cost` | ≥ 0 | 0 | Energy paid per ring |
 | `hill_ring_health` | ≥ 0 | 0 | `max_health` (and `health`) added per ring |
+
+### 7.8 Colony founding
+
+Rich colonies found new ones. In `colony_update()`, after hill growth and before the spawn rule, a colony with `found_energy > 0` counts down its `found_cooldown`; at 0, if `stored_energy ≥ found_energy`, `population ≥ found_min_population` and fewer than `max_colonies` colonies exist, it restarts the cooldown and draws 24 candidate sites uniformly from the square of half-size `found_max_distance` around its center, keeping those at distance `found_min_distance..found_max_distance`. A site is valid when the starting footprint (`hill_radius`) lies in bounds on passable, hazard-free, food-free cells of no hill without hostile ants, no live colony is closer than `found_min_distance` and no live hostile hill closer than `found_enemy_distance`. Of the valid sites the one farthest from the nearest live hostile hill wins; with none, no founder leaves this time.
+
+The founder is a STANDARD-caste ant spawned on a free footprint cell (no spawn cost; the tick's normal spawn is skipped) in state FOUNDING, with the site in `food_x/food_y`, `trail_age = 0` as its travel clock and `found_endowment` energy taken from the store as cargo (`carried_density = loot_density`, `carried_volume = found_endowment / loot_density`). If it dies, the cargo drops as food like any load (§6), so founders are prey worth hunting. Each tick it steps toward the site (weights `clamp(1 + 2·align, 0.1, 3)`, × `forward_bonus` for its heading, × `clamp(1 − 2·DANGER, 0.05, 1)`, × 0.2 into THORNS; with `random_move_prob` a uniform step). Within Chebyshev distance 1 of the site, or when `trail_age` reaches `found_max_ticks`, it founds on its own cell if that cell is a valid site; at the travel limit without a valid cell it dies (cause `age`). Founding appends a colony centered there (fresh `max_health`, starting `hill_radius`, the species' `caste_ratio`, `stored_energy` = the cargo's energy), claims the footprint cells that belong to no hill, increments `colonies_founded`, and the founder becomes the new colony's first SEARCHING worker. If the colony cap was reached in the meantime, the founder dies instead.
+
+| `colony` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `found_energy` | ≥ 0 | 0 (off) | Store a colony must hold to send a founder |
+| `found_endowment` | > 0, ≤ `found_energy` | 1000 | Energy the founder carries; the new colony's starting store |
+| `found_min_population` | ≥ 0 (int) | 200 | Population a colony needs to send a founder |
+| `found_cooldown` | 0–1 000 000 | 3000 | Ticks between two founder attempts of one colony |
+| `found_min_distance`, `found_max_distance` | 1–4096, min ≤ max | 40, 120 | Site distance from the parent center |
+| `found_enemy_distance` | 0–4096 | 60 | Minimum site distance from live hostile hills |
+| `found_max_ticks` | 1–65 535 | 1500 | Founder's travel limit |
+| `max_colonies` | 1–4096 | 32 | Total colonies, map hills included |
 
 ## 8. Map generation (Python)
 
@@ -490,6 +508,7 @@ Each `colonies()` record is 32 bytes:
 | `colonies_alive` | int64 \[S\] | Live colonies per species |
 | `deliveries` | int64 \[S\] | Cumulative successful food deliveries at friendly hills |
 | `return_steps_sum` | int64 \[S\] | Cumulative `trail_age` (return path length) accrued at delivery |
+| `colonies_founded` | int64 \[S\] | Colonies created by founders (§7.8) |
 | `food_total_volume`, `food_total_energy` | float64 | Sum over the map (energy = volume × density) |
 
 ### 9.4 C++ contract between M1 and M2 (I2)
@@ -519,6 +538,7 @@ M1 calls these entry points, implemented by M2:
 | `void resolve_attack(Engine&, int attacker_slot, Target)` | P3 | from `ant_update` | Hit roll, damage, hit-event alarm (§6) |
 | `void colony_update(Engine&, int colony)` | P3 | step 2, per live colony | Upkeep (§7.5), spawning (§7.2), regeneration none |
 | `void on_ant_death(Engine&, int slot, DeathCause, int killer_species)` | P3 | step 4 | Drop load, alarm deposit, counters, free the slot |
+| `bool try_send_founder(Engine&, int colony)`, `void founder_update(Engine&, int slot)` | P3 | from `colony_update` / `ant_update` | Colony founding (§7.8) |
 | `void on_colony_destroyed(Engine&, int colony)` | P3 | when health ≤ 0 | Loot food, clear footprint, orphan handling (§7.3) |
 
 M2 may read species and caste data only through `species_of(ant)` (the resolved table of §5.2) and may write grid layers only through the functions above. Any change to this list needs the owners of M1 and M2.
@@ -545,7 +565,7 @@ M2 may read species and caste data only through `species_of(ant)` (the resolved 
 
 **Analytics:** sampled every 10 ticks into preallocated NumPy history (full run kept for CSV); Matplotlib uses the Agg backend, redrawn at most once per second into a pygame surface. Plots: population per species; stored energy per colony; combat deaths per 100 ticks per species (rolling); total food remaining.
 
-**CSV:** columns `tick, pop_s{i}, births_s{i}, kills_s{i}, deaths_combat_s{i}, deaths_hazard_s{i}, deaths_age_s{i}, deaths_orphan_s{i}, deaths_starvation_s{i}, colonies_alive_s{i}, deliveries_s{i}, return_steps_sum_s{i}, energy_c{j}, food_total_energy`. **Casualty rate** = Δ deaths per tick over the sampling window, split by cause. Mean return path length is `return_steps_sum_s{i} / deliveries_s{i}` when `deliveries_s{i} > 0`.
+**CSV:** columns `tick, pop_s{i}, births_s{i}, kills_s{i}, deaths_combat_s{i}, deaths_hazard_s{i}, deaths_age_s{i}, deaths_orphan_s{i}, deaths_starvation_s{i}, colonies_alive_s{i}, deliveries_s{i}, return_steps_sum_s{i}, colonies_founded_s{i}, energy_c{j}, food_total_energy`. There is one `energy_c{j}` column per colony slot: the map's hills, or `max_colonies` slots when founding is enabled; a slot stays blank until its colony is founded. **Casualty rate** = Δ deaths per tick over the sampling window, split by cause. Mean return path length is `return_steps_sum_s{i} / deliveries_s{i}` when `deliveries_s{i} > 0`.
 
 **Heatmaps (stretch):** traffic (increment on entering a cell) and combat (increment per hit), shown with log-scaled color.
 

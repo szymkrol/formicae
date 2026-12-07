@@ -9,6 +9,7 @@ constexpr int NUM_CHANNELS = 3; // HOME, FOOD, DANGER
 constexpr int MAX_CASTES = 4;   // castes per species (v1 uses only STANDARD = 0)
 constexpr float P_MAX = 1.0f;   // pheromone cap
 constexpr int MAX_HILL_RADIUS = 64; // largest footprint half-size, incl. growth (spec 7.7)
+constexpr int MAX_COLONIES = 4096;  // cap of colony.max_colonies (fits Ant.colony and hill_id)
 
 constexpr int NO_ANT = -1;  // value of occupancy[] for a free cell
 constexpr int NO_HILL = -1; // value of hill_id[] outside any footprint
@@ -30,6 +31,7 @@ enum class AntState : uint8_t {
     Returning = 1,
     Fighting = 2,
     Fleeing = 3,
+    Founding = 4, // founder carrying an endowment to a new hill site (spec 7.8)
     Dead = 255
 };
 

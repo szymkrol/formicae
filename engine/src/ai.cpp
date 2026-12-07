@@ -9,6 +9,7 @@
 
 #include "formicae/combat.hpp"
 #include "formicae/engine.hpp"
+#include "formicae/founding.hpp"
 
 namespace formicae {
 
@@ -479,6 +480,11 @@ void ant_update(Engine &e, int slot) {
             e.kill_ant(slot, DeathCause::Hazard);
             return;
         }
+    }
+    // Founders neither fight nor forage: they only travel to their site (spec 7.8).
+    if (a.state == static_cast<uint8_t>(AntState::Founding)) {
+        founder_update(e, slot);
+        return;
     }
 
     const Target target = find_target(e, slot);

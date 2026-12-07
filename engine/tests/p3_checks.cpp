@@ -343,6 +343,92 @@ void test_hill_growth() {
   assert(hill_cells(e, 0) == 0);
 }
 
+Config founding_config() {
+  Config cfg = two_species_config();
+  cfg.colony.hill_radius = 1;
+  cfg.colony.initial_energy = 0.0f;  // no ants unless a test spawns them
+  cfg.colony.found_energy = 500.0f;
+  cfg.colony.found_endowment = 300.0f;
+  cfg.colony.found_min_population = 1;
+  cfg.colony.found_cooldown = 50;
+  cfg.colony.found_min_distance = 10;
+  cfg.colony.found_max_distance = 14;
+  cfg.colony.found_enemy_distance = 12;
+  cfg.colony.found_max_ticks = 400;
+  cfg.colony.max_colonies = 3;
+  cfg.food.spawn_prob = 0.0f;
+  return cfg;
+}
+
+int founder_slot(const Engine& e) {
+  for (size_t s = 0; s < e.ants().size(); ++s)
+    if (e.ants()[s].state == static_cast<uint8_t>(AntState::Founding)) return static_cast<int>(s);
+  return -1;
+}
+
+void test_colony_founding() {
+  Engine e(founding_config());
+  MapData m = open_map(64, 64);
+  m.colonies = {{20, 20, 0}, {34, 20, 1}};  // a hostile hill 14 cells east of the parent
+  e.initialize(m);
+  Grid& g = e.grid();
+  e.spawn_ant(0, 0, g.idx(20, 40));
+
+  // A poor colony keeps its energy; a rich one sends a founder with the endowment.
+  e.colonies()[0].stored_energy = 50.0;  // below found_energy and below one ant's cost
+  colony_update(e, 0);
+  assert(founder_slot(e) < 0);
+  e.colonies()[0].stored_energy = 1000.0;
+  colony_update(e, 0);
+  const int f = founder_slot(e);
+  assert(f >= 0 && e.ants()[f].colony == 0 && e.colony_extra(0).found_cooldown == 50);
+  assert(std::abs(e.colonies()[0].stored_energy - 700.0) < 1e-9);
+  const Ant& founder = e.ants()[f];
+  assert(std::abs(founder.carried_volume * founder.carried_density - 300.0f) < 1e-3f);
+  // The site lies in the 10..14 annulus and keeps 12 cells from the hostile hill.
+  const int dx = founder.food_x - 20, dy = founder.food_y - 20;
+  assert(dx * dx + dy * dy >= 100 && dx * dx + dy * dy <= 196);
+  const int ex = founder.food_x - 34, ey = founder.food_y - 20;
+  assert(ex * ex + ey * ey >= 144);
+
+  // The founder walks there and founds a colony of its species; it becomes its first worker.
+  e.colonies()[0].stored_energy = 0.0;  // keep the parent from spawning meanwhile
+  for (int t = 0; t < 400 && e.colonies().size() == 2; ++t) e.step(1);
+  assert(e.colonies().size() == 3);
+  const ColonyRecord& born = e.colonies()[2];
+  assert(born.alive && born.species == 0 && born.population == 1);
+  assert(std::abs(born.stored_energy - 300.0) < 1e-3);
+  assert(hill_cells(e, 2) == 9 && e.ants()[f].colony == 2);
+  assert(e.ants()[f].state == static_cast<uint8_t>(AntState::Searching));
+  assert(e.ants()[f].carried_volume == 0.0f);
+  assert(e.colonies()[0].population == 1);
+  assert(e.metrics().colonies_founded[0] == 1 && e.metrics().colonies_alive[0] == 2);
+
+  // max_colonies = 3 is reached: no further founder leaves.
+  e.colonies()[0].stored_energy = 1000.0;
+  e.colony_extra(0).found_cooldown = 0;
+  colony_update(e, 0);
+  assert(founder_slot(e) < 0);
+}
+
+void test_killed_founder_drops_its_endowment() {
+  Engine e(founding_config());
+  MapData m = open_map(64, 64);
+  m.colonies = {{20, 20, 0}};
+  e.initialize(m);
+  e.spawn_ant(0, 0, e.grid().idx(20, 40));
+  e.colonies()[0].stored_energy = 1000.0;
+  colony_update(e, 0);
+  const int f = founder_slot(e);
+  assert(f >= 0);
+  const int cell = e.grid().idx(e.ants()[f].x, e.ants()[f].y);
+  e.colonies()[0].stored_energy = 0.0;
+  e.ants()[f].health = 0.0f;
+  e.step(1);  // dies in the ant phase, drops its cargo in cleanup
+  assert(e.metrics().deaths_combat[0] == 1 && e.colonies().size() == 1);
+  assert(std::abs(e.grid().food_volume[cell] * e.grid().food_density[cell] - 300.0f) < 1e-2f);
+}
+
 int main() {
   test_spawning();
   test_hill_full_postpones();
@@ -353,6 +439,8 @@ int main() {
   test_upkeep_free_population_and_reserve();
   test_adaptive_caste_weights();
   test_hill_growth();
+  test_colony_founding();
+  test_killed_founder_drops_its_endowment();
   std::puts("p3_checks: OK");
   return 0;
 }

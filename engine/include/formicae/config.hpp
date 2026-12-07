@@ -153,6 +153,19 @@ struct ColonyParams {
     std::vector<uint32_t> hill_growth_population;
     float hill_growth_cost = 0.0f;
     float hill_ring_health = 0.0f;
+    // Colony founding (spec 7.8). A colony holding found_energy (0 = off) and at least
+    // found_min_population ants sends a founder with found_endowment energy to a free site
+    // found_min_distance..found_max_distance cells away, at least found_enemy_distance from
+    // hostile hills; at most one founder per found_cooldown ticks, found_max_ticks of travel.
+    float found_energy = 0.0f;
+    float found_endowment = 1000.0f;
+    uint32_t found_min_population = 200;
+    int found_cooldown = 3000;
+    int found_min_distance = 40;
+    int found_max_distance = 120;
+    int found_enemy_distance = 60;
+    int found_max_ticks = 1500;
+    int max_colonies = 32; // includes the map's hills
     int max_hill_radius() const {
         return hill_radius + static_cast<int>(hill_growth_population.size());
     }

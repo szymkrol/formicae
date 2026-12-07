@@ -175,6 +175,7 @@ class Simulation:
             ).astype(np.int64),
             "deliveries": zeros(),
             "return_steps_sum": zeros(),
+            "colonies_founded": zeros(),
             "population_caste": np.zeros((s, MAX_CASTES), np.int64),
             "food_total_volume": float(self._food_volume.sum()),
             "food_total_energy": float((self._food_volume * self._food_density).sum()),

@@ -62,7 +62,16 @@
       1500
     ],
     "hill_growth_cost": 400,
-    "hill_ring_health": 300
+    "hill_ring_health": 300,
+    "found_energy": 8000,
+    "found_endowment": 2000,
+    "found_min_population": 300,
+    "found_cooldown": 3000,
+    "found_min_distance": 50,
+    "found_max_distance": 140,
+    "found_enemy_distance": 70,
+    "found_max_ticks": 2000,
+    "max_colonies": 32
   },
   "terrain": [
     {

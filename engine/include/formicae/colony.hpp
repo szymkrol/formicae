@@ -33,6 +33,7 @@ struct ColonyExtra {
   float recent_combat_losses = 0.0f;
   double recent_income = 0.0;  // energy delivered
   double recent_upkeep = 0.0;  // upkeep owed, whether or not it could be paid
+  uint32_t found_cooldown = 0;  // ticks until this colony may send the next founder (7.8)
 };
 
 }  // namespace formicae
@@ -43,9 +44,12 @@ struct ColonyExtra {
 namespace formicae {
 class Engine;
 
-// Pipeline step 2, once per live colony: upkeep (7.5), hill growth (7.7), then the spawn rule
-// (7.2).
+// Pipeline step 2, once per live colony: upkeep (7.5), hill growth (7.7), founding (7.8), then
+// the spawn rule (7.2).
 void colony_update(Engine& e, int colony);
+
+// First free cell of the colony's footprint, scanning from a random offset (7.2); -1 when full.
+int find_free_footprint_cell(Engine& e, int colony);
 
 // Spawn weights of `colony` right now: caste_ratio plus each caste's war_weight and
 // famine_weight scaled by the colony's war and famine pressure (7.6). Zero beyond caste_count.

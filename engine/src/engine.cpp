@@ -14,7 +14,7 @@ namespace formicae {
 void Metrics::resize(int species) {
     for (auto *v : {&population, &births, &kills, &deaths_combat, &deaths_hazard, &deaths_age,
                     &deaths_orphan, &deaths_starvation, &colonies_alive, &deliveries,
-                    &return_steps_sum})
+                    &return_steps_sum, &colonies_founded})
         v->assign(species, 0);
     population_caste.assign(static_cast<size_t>(species) * MAX_CASTES, 0);
 }
@@ -82,25 +82,34 @@ void Engine::build_derived_layers() {
     }
 }
 
+int Engine::push_colony(int x, int y, int species, double energy) {
+    ColonyRecord c{};
+    c.stored_energy = energy;
+    c.health = c.max_health = cfg_.colony.max_health;
+    c.population = 0;
+    c.x = static_cast<int16_t>(x);
+    c.y = static_cast<int16_t>(y);
+    c.species = static_cast<uint8_t>(species);
+    c.alive = 1;
+    c.hill_radius = static_cast<uint8_t>(cfg_.colony.hill_radius);
+    colonies_.push_back(c);
+    colony_extra_.emplace_back();
+    colony_extra_.back().caste_ratio = cfg_.species[species].caste_ratio;
+    metrics_.colonies_alive[species] += 1;
+    return static_cast<int>(colonies_.size()) - 1;
+}
+
 void Engine::place_hills(const std::vector<MapData::Hill> &hills) {
+    if (hills.size() > static_cast<size_t>(cfg_.colony.max_colonies))
+        throw std::invalid_argument("map has more hills than colony.max_colonies");
     colonies_.clear();
     colony_extra_.clear();
+    // Founding appends colonies during step(); reserving keeps it allocation-free (spec 3).
+    colonies_.reserve(static_cast<size_t>(cfg_.colony.max_colonies));
+    colony_extra_.reserve(static_cast<size_t>(cfg_.colony.max_colonies));
     const int r = cfg_.colony.hill_radius;
     for (const auto &h : hills) {
-        ColonyRecord c{};
-        c.stored_energy = cfg_.colony.initial_energy;
-        c.health = c.max_health = cfg_.colony.max_health;
-        c.population = 0;
-        c.x = static_cast<int16_t>(h.x);
-        c.y = static_cast<int16_t>(h.y);
-        c.species = static_cast<uint8_t>(h.species);
-        c.alive = 1;
-        c.hill_radius = static_cast<uint8_t>(r);
-        const int idx = static_cast<int>(colonies_.size());
-        colonies_.push_back(c);
-        colony_extra_.emplace_back();
-        colony_extra_.back().caste_ratio = cfg_.species[h.species].caste_ratio;
-        metrics_.colonies_alive[h.species] += 1;
+        const int idx = push_colony(h.x, h.y, h.species, cfg_.colony.initial_energy);
         for (int dy = -r; dy <= r; ++dy)
             for (int dx = -r; dx <= r; ++dx)
                 if (grid_.in_bounds(h.x + dx, h.y + dy))
@@ -255,6 +264,31 @@ int Engine::spawn_ant(int colony, int caste, int cell) {
     metrics_.population_caste[a.species * MAX_CASTES + a.caste] += 1;
     metrics_.births[a.species] += 1;
     return slot;
+}
+
+int Engine::add_colony(int x, int y, int species, double energy) {
+    if (colonies_.size() >= static_cast<size_t>(cfg_.colony.max_colonies))
+        return -1;
+    const int idx = push_colony(x, y, species, energy);
+    const int r = cfg_.colony.hill_radius;
+    for (int dy = -r; dy <= r; ++dy)
+        for (int dx = -r; dx <= r; ++dx)
+            if (grid_.in_bounds(x + dx, y + dy)) {
+                const int cell = grid_.idx(x + dx, y + dy);
+                if (grid_.hill_id[cell] == NO_HILL)
+                    grid_.hill_id[cell] = static_cast<int16_t>(idx);
+            }
+    metrics_.colonies_founded[species] += 1;
+    return idx;
+}
+
+void Engine::reassign_ant(int slot, int colony) {
+    Ant &a = ants_[slot];
+    colonies_[a.colony].population -= 1;
+    colony_extra_[a.colony].caste_population[a.caste] -= 1;
+    a.colony = static_cast<uint16_t>(colony);
+    colonies_[colony].population += 1;
+    colony_extra_[colony].caste_population[a.caste] += 1;
 }
 
 void Engine::kill_ant(int slot, DeathCause cause, int killer_species) {

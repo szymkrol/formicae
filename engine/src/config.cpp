@@ -220,6 +220,18 @@ void Config::validate() const {
             bad(gpath + " must not be smaller than the previous entry");
     }
     at_least("colony.hill_growth_cost", colony.hill_growth_cost, 0);
+    at_least("colony.found_energy", colony.found_energy, 0);
+    above("colony.found_endowment", colony.found_endowment, 0);
+    if (colony.found_energy > 0.0f && colony.found_endowment > colony.found_energy)
+        bad("colony.found_endowment must be <= colony.found_energy");
+    within("colony.found_cooldown", colony.found_cooldown, 0, 1000000);
+    within("colony.found_min_distance", colony.found_min_distance, 1, 4096);
+    within("colony.found_max_distance", colony.found_max_distance, 1, 4096);
+    if (colony.found_min_distance > colony.found_max_distance)
+        bad("colony.found_min_distance must be <= colony.found_max_distance");
+    within("colony.found_enemy_distance", colony.found_enemy_distance, 0, 4096);
+    within("colony.found_max_ticks", colony.found_max_ticks, 1, 65535); // u16 Ant.trail_age
+    within("colony.max_colonies", colony.max_colonies, 1, MAX_COLONIES);
     at_least("colony.hill_ring_health", colony.hill_ring_health, 0);
     above("colony.max_health", colony.max_health, 0);
     at_least("colony.initial_energy", colony.initial_energy, 0);

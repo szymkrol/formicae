@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 from formicae_ui.analytics import Analytics
+from formicae_ui.config import colony_slots
 from formicae_ui.types import Channel
 from formicae_ui.ui.camera import Camera
 from formicae_ui.ui.panels import STARVING_COLOR, ControlPanel, InspectorPanel
@@ -75,7 +76,8 @@ class App:
             [c.get("name", f"caste {k}") for k, c in enumerate(s.get("castes", []))] or ["STANDARD"]
             for s in config["species"]
         ]
-        self.analytics = Analytics(n_species=self.n_species, n_colonies=len(map_data["colonies"]))
+        slots = colony_slots(config.get("colony", {}), len(map_data["colonies"]))
+        self.analytics = Analytics(n_species=self.n_species, n_colonies=slots)
         self._last_recorded_tick = -1
         self.show_analytics = False
         self._analytics_surface = None

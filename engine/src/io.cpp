@@ -297,6 +297,15 @@ template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
     ar(c.hill_growth_population);
     ar(c.hill_growth_cost);
     ar(c.hill_ring_health);
+    ar(c.found_energy);
+    ar(c.found_endowment);
+    ar(c.found_min_population);
+    ar(c.found_cooldown);
+    ar(c.found_min_distance);
+    ar(c.found_max_distance);
+    ar(c.found_enemy_distance);
+    ar(c.found_max_ticks);
+    ar(c.max_colonies);
 }
 
 template <class Ar, class T> void fields_map(Ar &ar, T &map) {
@@ -321,6 +330,7 @@ template <class Ar, class T> void fields_metrics(Ar &ar, T &m) {
     ar(m.colonies_alive);
     ar(m.deliveries);
     ar(m.return_steps_sum);
+    ar(m.colonies_founded);
     ar(m.population_caste);
     ar(m.food_total_volume);
     ar(m.food_total_energy);
@@ -333,6 +343,7 @@ template <class Ar, class T> void fields_colony_extra(Ar &ar, T &x) {
     ar(x.recent_combat_losses);
     ar(x.recent_income);
     ar(x.recent_upkeep);
+    ar(x.found_cooldown);
 }
 
 } // namespace
@@ -467,6 +478,8 @@ Engine Engine::load(const std::string &path) {
         r.fail("more ant slots than max_ants_total");
     if (e.colony_extra_.size() != e.colonies_.size())
         r.fail("colony tables differ in size");
+    if (n_colonies > e.cfg_.colony.max_colonies)
+        r.fail("more colonies than colony.max_colonies");
     for (const auto &hill : e.initial_map_.colonies)
         if (hill.species < 0 || hill.species >= S || hill.x < 0 || hill.x >= W || hill.y < 0 ||
             hill.y >= H)
@@ -502,13 +515,16 @@ Engine Engine::load(const std::string &path) {
     for (const auto *v :
          {&e.metrics_.population, &e.metrics_.births, &e.metrics_.kills, &e.metrics_.deaths_combat,
           &e.metrics_.deaths_hazard, &e.metrics_.deaths_age, &e.metrics_.deaths_orphan,
-          &e.metrics_.deaths_starvation, &e.metrics_.colonies_alive, &e.metrics_.deliveries, &e.metrics_.return_steps_sum})
+          &e.metrics_.deaths_starvation, &e.metrics_.colonies_alive, &e.metrics_.deliveries,
+          &e.metrics_.return_steps_sum, &e.metrics_.colonies_founded})
         if (v->size() != static_cast<size_t>(S))
             r.fail("metrics do not match the species count");
     if (e.metrics_.population_caste.size() != static_cast<size_t>(S) * MAX_CASTES)
         r.fail("caste metrics do not match the species count");
 
     e.ants_.reserve(static_cast<size_t>(e.cfg_.max_ants_total));
+    e.colonies_.reserve(static_cast<size_t>(e.cfg_.colony.max_colonies));
+    e.colony_extra_.reserve(static_cast<size_t>(e.cfg_.colony.max_colonies));
     e.build_derived_layers();
     e.diffusion_buffer_.resize(cells);
     e.rebuild_decay_factors();

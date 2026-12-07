@@ -60,6 +60,14 @@ Config stress_config() {
   cfg.colony.hill_growth_population = {15, 40};  // and hill growth with its energy cost
   cfg.colony.hill_growth_cost = 100.0f;
   cfg.colony.hill_ring_health = 200.0f;
+  cfg.colony.found_energy = 1500.0f;  // and colony founding (spec 7.8)
+  cfg.colony.found_endowment = 500.0f;
+  cfg.colony.found_min_population = 20;
+  cfg.colony.found_cooldown = 300;
+  cfg.colony.found_min_distance = 15;
+  cfg.colony.found_max_distance = 40;
+  cfg.colony.found_enemy_distance = 20;
+  cfg.colony.max_colonies = 12;
   return cfg;
 }
 
@@ -113,8 +121,14 @@ void check_invariants(const Engine& e) {
     assert(hill == NO_HILL || colonies[hill].species == a.species);  // never inside an enemy hill
     const ResolvedStats& st = e.stats_of(a);
     assert(a.health > 0.0f && a.health <= st.max_health);
-    assert(a.carried_volume >= 0.0f && a.carried_volume <= st.carry_capacity + 1e-4f);
-    assert(a.state <= static_cast<uint8_t>(AntState::Fleeing));
+    assert(a.state <= static_cast<uint8_t>(AntState::Founding));
+    if (a.state == static_cast<uint8_t>(AntState::Founding)) {  // cargo is the endowment (7.8)
+      const float endowment = a.carried_volume * a.carried_density;
+      assert(std::abs(endowment - e.config().colony.found_endowment) < 1e-2f);
+      assert(a.trail_age < e.config().colony.found_max_ticks);
+    } else {
+      assert(a.carried_volume >= 0.0f && a.carried_volume <= st.carry_capacity + 1e-4f);
+    }
     assert(a.move_acc >= 0.0f && a.move_acc <= 2.0f);
     assert(a.age < st.max_age);
     ++live[a.species];
@@ -158,7 +172,7 @@ void check_invariants(const Engine& e) {
     assert(m.colonies_alive[s] == alive_colonies);
     for (const auto* v : {&m.births, &m.kills, &m.deaths_combat, &m.deaths_hazard, &m.deaths_age,
                           &m.deaths_orphan, &m.deaths_starvation, &m.deliveries,
-                          &m.return_steps_sum})
+                          &m.return_steps_sum, &m.colonies_founded})
       assert((*v)[s] >= 0);
   }
   for (size_t c = 0; c < colonies.size(); ++c) {
@@ -187,6 +201,11 @@ void test_invariants_hold_throughout_a_run() {
     }
     for (int s = 0; s < 3; ++s) fights += e.metrics().deaths_combat[s];
     assert(e.metrics().births[0] > 0 && fights > 0);  // the run really exercises combat
+    if (cfg.colony.found_energy > 0.0f) {  // ... and founding, in the stress run
+      int64_t founded = 0;
+      for (int s = 0; s < 3; ++s) founded += e.metrics().colonies_founded[s];
+      assert(founded > 0 && e.colonies().size() == world_map().colonies.size() + founded);
+    }
   }
 }
 

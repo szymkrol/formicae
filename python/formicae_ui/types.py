@@ -31,12 +31,23 @@ class Channel(IntEnum):
     DANGER = 2
 
 
+class Season(IntEnum):
+    """metrics()["season"]; -1 when the config has no seasons (spec 3.1)."""
+
+    SPRING = 0
+    SUMMER = 1
+    AUTUMN = 2
+    WINTER = 3
+
+
 class AntState(IntEnum):
     SEARCHING = 0
     RETURNING = 1
     FIGHTING = 2
     FLEEING = 3
     FOUNDING = 4
+    GUARDING = 5
+    ALARMED = 6
     DEAD = 255
 
 

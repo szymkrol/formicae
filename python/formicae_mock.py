@@ -181,6 +181,9 @@ class Simulation:
             "population_caste": np.zeros((s, MAX_CASTES), np.int64),
             "food_total_volume": float(self._food_volume.sum()),
             "food_total_energy": float((self._food_volume * self._food_density).sum()),
+            "season": -1,  # the mock has no climate
+            "daylight": 1.0,
+            "raining": False,
         }
 
     def _refresh_metrics(self) -> None:

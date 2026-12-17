@@ -65,8 +65,9 @@ Ants wear the ground. With `paths.path_wear > 0` the engine keeps a `wear` layer
 
 Fixed timestep: the engine knows nothing about wall-clock time. One `step()`:
 
-1. `spawn_food()` (§7.3)
-2. `colony_update()` for every live colony (queen income, upkeep, hill growth, founding, spawn ants; §7.2, §7.5–7.9); `ruin_update()` for every destroyed one (rebuilding, §7.9)
+0. `climate_update()`: rain, this tick's activity, winter food loss (§3.1)
+1. `spawn_food()` (§7.4)
+2. `colony_update()` for every live colony (queen income, defense, upkeep, hill growth, founding, spawn ants; §7.2, §7.5–7.11); `ruin_update()` for every destroyed one (rebuilding, §7.9)
 3. `ant_update()` for every live ant, **sequentially and in place**; the iteration direction alternates every tick (forward/backward) to avoid bias. Sequential updates make the one-ant-per-cell rule trivial: occupancy is always current, no conflict resolution needed.
 4. `cleanup_dead()`: free slots, drop carried food, alarm deposits
 5. `pheromone_update()`: optional diffusion, then decay; 5b. worn-path update every 50 ticks (§2.1)
@@ -78,12 +79,32 @@ Fixed timestep: the engine knows nothing about wall-clock time. One `step()`:
 
 **Performance targets (not graded, for planning):** 10k ants / 512² ≥ 300 ticks/s; 100k ants / 1024² ≥ 30 ticks/s.
 
+### 3.1 Climate
+
+Three independent cycles, each off by default (length or interval 0); with all three off a run is bit-identical to one without a climate. Seasons and daylight depend only on the tick; rain draws from the engine RNG and is part of the snapshot.
+
+- **Seasons.** With `year_length = Y > 0`, `warmth = sin(2π · tick / Y)`: 0 at tick 0 (mid-spring), 1 at midsummer (`Y/4`), −1 at midwinter (`3Y/4`). Spring, summer, autumn and winter are the quarters of the year centered on ticks 0, `Y/4`, `Y/2` and `3Y/4`. Food spawns (§7.4) with probability `spawn_prob · (1 + season_food_swing · warmth)`, capped at 1. While `warmth < 0`, every 50 ticks each food cell of the map withers away completely with probability `1 − (1 − winter_wither · |warmth|)^50`. Whole cells vanish because shrunken remains would still count toward `max_food_cells` and block the spring growth. Without withering the map's food stock alone would carry every colony through the winter; with it, what was stored in summer (§7.10) decides who survives.
+- **Day and night.** With `day_length = D > 0`, `daylight = 0.5 + 0.5 · sin(2π · tick / D)`: full at noon (`D/4`), 0 at midnight (`3D/4`). Every ant's `speed` (§5.4 step 3) is multiplied by `activity = night_activity + (1 − night_activity) · daylight`.
+- **Rain.** With `rain_interval > 0`, each dry tick starts a shower with probability `1 / rain_interval`; it lasts uniformly 0.5–1.5 × `rain_duration` ticks. While it rains, `activity` is also multiplied by `rain_activity`, and the decay step (§4) multiplies every pheromone value of every channel by a further `1 − rain_washout`. Hill beacons are restored afterwards as always, so ants still find the nest itself.
+
+| `climate` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `year_length` | ≥ 0 (int) | 0 (off) | Ticks per year |
+| `season_food_swing` | 0–1 | 0.8 | Summer gain and winter loss of the food spawn probability |
+| `winter_wither` | 0–1 | 0.0005 | Probability per tick that a food cell withers at midwinter |
+| `day_length` | ≥ 0 (int) | 0 (off) | Ticks per day |
+| `night_activity` | 0–1 | 0.4 | Speed factor at midnight |
+| `rain_interval` | ≥ 0 (int) | 0 (off) | Mean dry ticks between two showers |
+| `rain_duration` | ≥ 1 (int) | 200 | Mean length of a shower in ticks |
+| `rain_activity` | 0–1 | 0.6 | Speed factor while it rains |
+| `rain_washout` | 0–1 | 0.01 | Extra share of all pheromone lost per tick of rain |
+
 ## 4. Pheromones
 
 Channels per species: `HOME=0`, `FOOD=1`, `DANGER=2`. Values in `[0, 1]` (cap `P_MAX = 1`).
 
 - **Deposit:** HOME/FOOD use a soft cap when `tau_cap < P_MAX`: `p += a * max(0, 1 - p / tau_cap)`. When `tau_cap == P_MAX`, HOME/FOOD use the legacy hard cap `p = min(P_MAX, p + a)`. DANGER always uses the hard cap `p = min(P_MAX, p + a)`, regardless of `tau_cap`.
-- **Decay (multiplicative):** `p *= (1 − ρ_c · decay_scale · evap_mod[cell])`, clamp factor to ≥ 0; if `p < cutoff` set `p = 0`. Precompute a per-channel factor plane when `decay_scale` or terrain changes; the loop becomes `p[i] *= f[i]`.
+- **Decay (multiplicative):** `p *= (1 − ρ_c · decay_scale · evap_mod[cell])`, clamp factor to ≥ 0; if `p < cutoff` set `p = 0`. Precompute a per-channel factor plane when `decay_scale` or terrain changes; the loop becomes `p[i] *= f[i]`. Rain adds a factor (§3.1).
 - **Default ρ (per channel, before `decay_scale`/`evap_mod`):** `ρ_HOME = 0.0015` (half-life ≈ 462 ticks on GRASS), `ρ_FOOD = 0.001` (≈ 693), `ρ_DANGER = 0.015` (≈ 46). Defaults are tuned for slower, more persistent trails; `decay_scale` (runtime, default 1.0) scales all channels together.
 - **Diffusion (optional):** `p' = p + D·(mean4(p) − p)`, `D ∈ [0, 0.2]`, double-buffered, applied before decay (interior cells use 4-neighbour mean; edges/corners retain their pre-diffusion value in the current implementation). Default `D = 0.03` (enabled) to spread and smooth trails; set `D = 0` to disable (skipped when 0). Cost ≈ 5× decay.
 - **Hill beacon:** after decay each tick, HOME of the owning species on every live hill footprint cell is set to `home_beacon` (`P_MAX`, 1.0).
@@ -106,7 +127,7 @@ One ant is a 44-byte plain-old-data record, so 100 000 ants fit in ~4.2 MB. The 
 | 14 | 2 | `trail_age` | u16 | Steps since last visit home (searching) or last pickup (returning); scales deposits |
 | 16 | 1 | `species` | u8 | Index into the species table |
 | 17 | 1 | `caste` | u8 | Index into the caste table (0 = STANDARD in v1) |
-| 18 | 1 | `state` | u8 | 0 SEARCHING, 1 RETURNING, 2 FIGHTING, 3 FLEEING, 255 DEAD |
+| 18 | 1 | `state` | u8 | 0 SEARCHING, 1 RETURNING, 2 FIGHTING, 3 FLEEING, 4 FOUNDING, 5 GUARDING, 6 ALARMED, 255 DEAD |
 | 19 | 1 | `last_dir` | i8 | Last move: 0 N, 1 E, 2 S, 3 W; −1 = none |
 | 20 | 1 | `timer` | u8 | Remaining flee ticks |
 | 21 | 1 | `explore_timer` | u8 | Ticks remaining ignoring FOOD after failed/erased visit; 0 = normal |
@@ -174,6 +195,7 @@ Global constants shared by all species (configurable): `ε = 0.05` (floor added 
 | `danger_k_add` | f32, default 0 | Added to `danger_k` and `danger_k_home` |
 | `defend_while_carrying` | yes / no / inherit | Overrides the species flag; default inherit |
 | `war_weight`, `famine_weight` | f32 ≥ 0, default 0 | Spawn weight added under war / famine pressure (§7.6) |
+| `guard_share`, `alarm_response` | f32 0–1, default 0 | Share of the caste that guards the hill / answers alarms (§7.11) |
 
 **Rules**
 
@@ -193,7 +215,7 @@ Global constants shared by all species (configurable): `ε = 0.05` (floor added 
 
 ### 5.3 State machine
 
-States: `SEARCHING=0, RETURNING=1, FIGHTING=2, FLEEING=3, FOUNDING=4, DEAD=255`. A FOUNDING ant (§7.8) runs priorities 1–2 and then only the founder rule; it never fights, flees, forages or deposits pheromones. Rules are evaluated top-down every tick; the first match wins and the ant performs **one action** per tick (attack, or pick up/deliver, or move).
+States: `SEARCHING=0, RETURNING=1, FIGHTING=2, FLEEING=3, FOUNDING=4, GUARDING=5, ALARMED=6, DEAD=255`. GUARDING and ALARMED ants (§7.11) are SEARCHING ants with a defense duty: rules 1–6 apply to them unchanged, then the duty's movement replaces rules 7–9. A FOUNDING ant (§7.8) runs priorities 1–2 and then only the founder rule; it never fights, flees, forages or deposits pheromones. Rules are evaluated top-down every tick; the first match wins and the ant performs **one action** per tick (attack, or pick up/deliver, or move).
 
 | Pri | Condition | Action → next state |
 | --- | --- | --- |
@@ -207,7 +229,7 @@ States: `SEARCHING=0, RETURNING=1, FIGHTING=2, FLEEING=3, FOUNDING=4, DEAD=255`.
 | 8 | RETURNING on a friendly hill footprint | deliver → SEARCHING, `last_dir` reversed |
 | 9 | otherwise | move (§5.4) |
 
-**Pickup:** choose the adjacent cell (or own) with largest `food_volume`; `amount = min(carry_capacity, food_volume)`; `carried_density = food_density[cell]`; when volume reaches 0, density is set to 0. On successful pickup, set remembered food location (`food_x=source_x`, `food_y=source_y`), clear `fidelity_fail`, and clear `explore_timer`. **Delivery:** `colony.stored_energy += carried_volume × carried_density`. After delivery, transition to SEARCHING as before; if memory is valid and `rng.next_float() < p_fid`, keep memory, else clear memory (`food_x=food_y=-1`). Failed remembered-food visits clear memory, increment `fidelity_fail` (saturating at 255), set `explore_timer=explore_ticks`, and may trigger local FOOD erasure (§5.4).
+**Pickup:** choose the adjacent cell (or own) with largest `food_volume`; `amount = min(carry_capacity, food_volume)`; `carried_density = food_density[cell]`; when volume reaches 0, density is set to 0. On successful pickup, set remembered food location (`food_x=source_x`, `food_y=source_y`), clear `fidelity_fail`, and clear `explore_timer`. **Delivery:** `colony.stored_energy += carried_volume × carried_density`, as far as it fits in the pantry (§7.10). After delivery, transition to SEARCHING as before; if memory is valid and `rng.next_float() < p_fid`, keep memory, else clear memory (`food_x=food_y=-1`). Failed remembered-food visits clear memory, increment `fidelity_fail` (saturating at 255), set `explore_timer=explore_ticks`, and may trigger local FOOD erasure (§5.4).
 
 ### 5.4 Movement
 
@@ -260,7 +282,7 @@ Example, a searching Swarmer (`α = 2`) heading north; south is excluded as the 
 
 A strong trail therefore dominates, while on bare ground the forward bonus gives gently curved, persistent walks. For danger: a Nomad (`k = 2`) next to a cell with `d = 0.4` multiplies that cell's weight by 0.2; a Tank (`k = −0.8`) with `d = 0.5` multiplies it by 1.4.
 
-**Step 3 — Pay the movement cost.** Each tick the ant adds its `speed` to `move_acc` (capped at 2). It can enter the chosen cell only if `move_acc` ≥ the terrain's `move_cost`; the cost is then subtracted. An ant moves at most one cell per tick. Examples: a Tank (speed 0.5) on grass (cost 1.0) moves every second tick; a Swarmer (speed 1.0) in mud (cost 2.0) also moves every second tick; on a PATH (cost 0.7) a Swarmer moves every tick and the surplus 0.3 is kept.
+**Step 3 — Pay the movement cost.** Each tick the ant adds its `speed`, scaled by the climate's `activity` (§3.1), to `move_acc` (capped at 2). It can enter the chosen cell only if `move_acc` ≥ the terrain's `move_cost`; the cost is then subtracted. An ant moves at most one cell per tick. Examples: a Tank (speed 0.5) on grass (cost 1.0) moves every second tick; a Swarmer (speed 1.0) in mud (cost 2.0) also moves every second tick; on a PATH (cost 0.7) a Swarmer moves every tick and the surplus 0.3 is kept.
 
 **Step 4 — Deposit pheromone.** After moving (and at the moment of pickup) the ant adds pheromone to the cell it stands on. HOME/FOOD deposits use the channel-aware soft cap from §4 (`tau_cap`); DANGER deposits are always hard-capped at `P_MAX`.
 
@@ -275,7 +297,7 @@ Because deposits fade with `trail_age`, a trail is strongest near its source and
 
 - **Hostility:** `hostile[S][S]` boolean matrix, default: different species = hostile; same species = allies.
 - **Attack:** target = adjacent enemy ant with lowest health (ties random), else an adjacent enemy hill footprint. Roll `r ∈ [0,1)`; hit if `r < accuracy`; damage = `max(0.5, damage · (0.75 + 0.5·rng) − target.armor)`. Applied immediately (sequential model).
-- **Hit event:** deposit `0.4` DANGER at the target's cell into both involved species' DANGER layers.
+- **Hit event:** deposit `0.4` DANGER at the target's cell into both involved species' DANGER layers, and raise the alarm of the victim's colony (§7.11).
 - **Death:** drop carried load onto the cell (`volume` added, density volume-weighted), deposit DANGER 0.5 for the victim's species, free the slot; counters by cause (combat/hazard/age/orphan/starvation) and kill credit to the attacker's species.
 - **Hazard:** THORNS damages standing ants every tick (see §5.3).
 
@@ -301,6 +323,8 @@ A colony is the home base of one species: it stores energy, produces ants and ca
 | `caste_population[4]` | u32 | Live ants of this colony per caste; sums to `population` | 0 | no |
 | `found_cooldown` | u32 | Ticks until the colony may send its next founder (§7.8) | 0 | no |
 | `rebuild_timer` | u32 | Ticks after destruction before survivors may rebuild (§7.9) | 0 | no |
+| `alarm_x`, `alarm_y`, `alarm_timer` | i16, i16, u32 | Last attack on the colony and ticks until its alarm fades (§7.11) | 0 | no |
+| `guard_scale` | f32 | Factor on `guard_share` that keeps the guards within the hill's posts (§7.11); recomputed every tick | 0 | no |
 | `recent_combat_losses`, `recent_income`, `recent_upkeep` | f32, f64, f64 | Decaying sums behind the adaptive caste weights (§7.6) | 0 | no |
 
 Every hill starts as a full square of half-size `colony.hill_radius` (default 2, a 5×5 square). Each colony then tracks its own `hill_radius`, which grows ring by ring (§7.7). The `hill_id` layer is the authoritative footprint; it need not be a full square.
@@ -316,7 +340,7 @@ Enemy hits reduce `health`; at ≤ 0 the colony is destroyed: footprint cleared 
 ### 7.4 Food
 
 - Cell holds one food type: `volume` (units) and `density` (energy per unit, typically 10–50).
-- Dynamic spawn: every `spawn_interval` ticks (default 50), with probability `spawn_prob` (0.5), place a cluster (radius 1–3, cells in a disc) at a random passable non-hill cell; volume per cell uniform \[50, 200\], density uniform \[10, 50\]; global cap `max_food_cells = 2000` (skip when reached).
+- Dynamic spawn: every `spawn_interval` ticks (default 50), with probability `spawn_prob` (0.5; scaled by the season, §3.1), place a cluster (radius 1–3, cells in a disc) at a random passable non-hill cell; volume per cell uniform \[50, 200\], density uniform \[10, 50\]; global cap `max_food_cells = 2000` (skip when reached).
 - Manual: `sim.spawn_food(x, y, radius, volume, density)`.
 
 ### 7.5 Upkeep and starvation
@@ -348,7 +372,7 @@ The effective weight of caste `c` is `caste_ratio[c] + war_weight[c] · p_war + 
 
 A colony enlarges its hill as it grows. In `colony_update()`, after upkeep and before spawning, ring `k = hill_radius − colony.hill_radius + 1` is added when `population ≥ hill_growth_population[k − 1]` and `stored_energy ≥ hill_growth_cost`. The ring is the set of cells at Chebyshev distance `hill_radius + 1` from the center. A ring cell joins the footprint (`hill_id = colony`) only if it is in bounds and passable, has no hazard (no THORNS), holds no food, belongs to no other hill, holds no hostile ant, and is 4-adjacent to the colony's footprint. Two sweeps let corners and cells behind blocked inner cells attach through ring cells claimed in the first sweep. If at least one cell joins, `hill_radius += 1`, `hill_growth_cost` is paid and `max_health` and `health` both rise by `hill_ring_health`; if none can join, nothing is paid and the ring is retried on later ticks. Hills never shrink; destruction (§7.3) clears every cell of the colony within its current radius.
 
-The trade-off: growth competes with spawning for energy, and gives more spawn cells, more entry points for deliveries and more health, but also a longer perimeter for attackers.
+The trade-off: growth competes with spawning for energy, and gives more spawn cells, more entry points for deliveries, a larger pantry (§7.10) and more health, but also a longer perimeter for attackers.
 
 | `colony` key | Range | Default | Meaning |
 | --- | --- | --- | --- |
@@ -386,6 +410,33 @@ The founder is a STANDARD-caste ant spawned on a free footprint cell (no spawn c
 | `rebuild_min_population` | ≥ 0 (int) | 0 (off) | Survivors needed to rebuild a destroyed colony |
 | `rebuild_delay` | 0–1 000 000 | 500 | Ticks after destruction before rebuilding |
 | `rebuild_enemy_radius` | 0–4096 | 8 | No hostile ant may be this close to the center |
+
+### 7.10 Pantry
+
+A hill stores only as much as it has room for: `capacity = pantry_per_cell × (2 · hill_radius + 1)²` (0 = unlimited), counting the full square even where obstacles keep cells outside the footprint. Deliveries and queen income are added up to the capacity; the rest is lost. A lost delivery still counts in full toward `deliveries` and `recent_income`, because a colony with a full pantry is not in famine (§7.6). Energy that enters the store in another way (starting energy, a founder's endowment, reclaimed loot) is kept even above capacity, but blocks further deliveries until the store has dropped below it.
+
+Capacity grows by a ring's worth of cells with every growth step (§7.7), so a large hill can save more for the winter (§3.1). Keep the costs reachable: `hill_growth_cost`, the dearest caste's `cost` plus upkeep reserve, and `found_energy` must fit in the pantry of the hill size at which they are meant to be paid.
+
+| `colony` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `pantry_per_cell` | ≥ 0 | 0 (unlimited) | Energy stored per cell of the hill's square |
+
+### 7.11 Guards and alarm
+
+Both duties apply to ants of a live colony that carry nothing, are not fleeing and have no enemy adjacent. They follow the colony's own ants only. Membership is a fixed pseudo-random number in `[0, 1)` per ant `id` and duty, compared with a share: it needs no field in `Ant` and no RNG draw, and an ant keeps its duty while the share is unchanged.
+
+**Guards** (state GUARDING). A caste's `guard_share` of ants patrols the hill instead of roaming. A hill has `8 · (hill_radius + 1) / guard_spacing` posts (its edge cells divided by the spacing); if more ants qualify, all shares are scaled down to that number on average, so guards never wall in the foragers. A guard stays in the band 1 to `guard_radius` cells outside the hill's square: steps that leave the band weigh 0.05, steps back toward it 4, steps within it 1, and within the band going straight on weighs × 4 and turning back × 0.1, so guards walk around the hill. An ant farther than `2 · guard_radius` cells from the hill forages or roams until it is back.
+
+**Alarm** (state ALARMED). Every hit on an ant or on the hill of a colony sets that colony's alarm point to the hit cell and `alarm_timer` to `alarm_ticks`. There is one alarm per colony: while it lasts, a hit within 5 cells moves it along with the fight, and otherwise only a hit closer to the hill's center replaces it. A caste's `alarm_response` share of ants within `alarm_radius` cells (Euclidean) of the point walks to it: step weights `clamp(1 + 2 · align, 0.1, 3)`, × `forward_bonus` for the heading, uniform within Chebyshev distance 2 of the point. There they attack enemies by the normal rules. Guards answer, whatever their `alarm_response`, the alarms within `alarm_radius` whose point lies within `2 · guard_radius` cells of their hill, and ignore the others. The alarm stands for a fast airborne scent: unlike the DANGER channel, which ants still lay and sense, it reaches beyond the next cell.
+
+Both use the founder's step (§7.8): `random_move_prob` gives a uniform step, THORNS weigh × 0.2, and no trail is laid.
+
+| `colony` key | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `guard_radius` | 1–64 (int) | 2 | Width of the patrol band |
+| `guard_spacing` | 1–1000 (int) | 4 | Edge cells per guard post |
+| `alarm_radius` | 0–4096 (int) | 0 (off) | Distance from which defenders come |
+| `alarm_ticks` | 1–1 000 000 (int) | 60 | Ticks after the last hit until the alarm fades |
 
 ## 8. Map generation (Python)
 
@@ -478,7 +529,7 @@ The module exposes `formicae.__version__` and `formicae.API_VERSION = 2`. All ca
 | `spawn_food(x, y, radius, volume, density) -> int` | `0 ≤ radius ≤ 10`, `volume > 0`, `0 < density ≤ 100`. Fills the disc as in §7.4, skipping impassable and hill cells; merges with existing food volume-weighted; returns the number of cells changed. |
 | `set_terrain(x, y, terrain_id) -> None` | Changes one cell, its derived `move_cost`/`evap_mod`/pheromone decay and its natural terrain (§2.1). `ValueError` for unknown id, hill cells, or making an occupied cell impassable. |
 | `set_param(name, value) -> None` | Runtime-tunable values only (table below); takes effect at the next tick. |
-| `cell_info(x, y) -> dict` | Keys: `terrain`, `food_volume`, `food_density`, `pheromone` (float array \[S, 3\]), `ant` (dict of the ant's fields or `None`), `colony` (dict or `None`; keys `index`, `species`, `alive`, `health`, `max_health`, `stored_energy`, `population`, `starving`, `hill_radius`, and `caste_weights`, the effective spawn weights of §7.6 per defined caste). |
+| `cell_info(x, y) -> dict` | Keys: `terrain`, `food_volume`, `food_density`, `pheromone` (float array \[S, 3\]), `ant` (dict of the ant's fields or `None`), `colony` (dict or `None`; keys `index`, `species`, `alive`, `health`, `max_health`, `stored_energy`, `pantry_capacity` (§7.10, 0 = unlimited), `population`, `starving`, `hill_radius`, and `caste_weights`, the effective spawn weights of §7.6 per defined caste). |
 
 Runtime parameters for `set_param`:
 
@@ -537,6 +588,9 @@ Each `colonies()` record is 32 bytes:
 | `colonies_rebuilt` | int64 \[S\] | Destroyed colonies rebuilt by survivors (§7.9) |
 | `terrain_changes` | int | Cells turned into or back from worn PATH so far (§2.1); the UI redraws terrain when it changes |
 | `food_total_volume`, `food_total_energy` | float64 | Sum over the map (energy = volume × density) |
+| `season` | int | 0 spring, 1 summer, 2 autumn, 3 winter; −1 without seasons (§3.1) |
+| `daylight` | float | 0 midnight to 1 noon; 1 without day and night (§3.1) |
+| `raining` | bool | Whether a shower is under way (§3.1) |
 
 ### 9.4 C++ contract between M1 and M2 (I2)
 
@@ -566,6 +620,7 @@ M1 calls these entry points, implemented by M2:
 | `void colony_update(Engine&, int colony)` | P3 | step 2, per live colony | Upkeep (§7.5), spawning (§7.2), regeneration none |
 | `void on_ant_death(Engine&, int slot, DeathCause, int killer_species)` | P3 | step 4 | Drop load, alarm deposit, counters, free the slot |
 | `bool try_send_founder(Engine&, int colony)`, `void founder_update(Engine&, int slot)` | P3 | from `colony_update` / `ant_update` | Colony founding (§7.8) |
+| `void defense_update(Engine&, int colony)`, `void raise_alarm(Engine&, int colony, int cell)`, `bool defender_update(Engine&, int slot)` | P3 | from `colony_update` / `resolve_attack` / `ant_update` | Guards and alarm (§7.11) |
 | `void ruin_update(Engine&, int colony)` | P3 | step 2, per destroyed colony | Rebuilding by survivors (§7.9) |
 | `void on_colony_destroyed(Engine&, int colony)` | P3 | when health ≤ 0 | Loot food, clear footprint, orphan handling (§7.3) |
 
@@ -599,7 +654,7 @@ M2 may read species and caste data only through `species_of(ant)` (the resolved 
 
 ## 11. Configuration
 
-One JSON file (`configs/default.json`) with sections `world`, `time`, `pheromone`, `movement`, `food`, `terrain[]`, `species[]` (each species may contain `castes[]`), `colony`, `paths` (§2.1), `hostility`, `render`, `analytics`, and `seeds`. Validated at load: unknown keys rejected, ranges checked, `S ≤ 8`. Missing `movement` and missing per-species `nav_beta`/`noise_damp` use SPECS defaults (backward compatibility); present values and unknown keys are rejected. CLI: `python -m formicae_ui --config configs/default.json --map-seed 42 --sim-seed 7`.
+One JSON file (`configs/default.json`) with sections `world`, `time`, `pheromone`, `movement`, `food`, `terrain[]`, `species[]` (each species may contain `castes[]`), `colony`, `paths` (§2.1), `climate` (§3.1), `hostility`, `render`, `analytics`, and `seeds`. Validated at load: unknown keys rejected, ranges checked, `S ≤ 8`. Missing `movement` and missing per-species `nav_beta`/`noise_damp` use SPECS defaults (backward compatibility); present values and unknown keys are rejected. CLI: `python -m formicae_ui --config configs/default.json --map-seed 42 --sim-seed 7`.
 
 **`pheromone` keys (defaults):** `decay` = `[ρ_HOME, ρ_FOOD, ρ_DANGER]` in `[0,1]` (`[0.0015, 0.001, 0.015]`), `decay_scale` `[0,10]` (1.0), `diffusion` `[0,0.2]` (0.03), `cutoff` `[0,1]` (0.001), `hit_alarm` `[0,1]` (0.4), `death_alarm` `[0,1]` (0.5), `hazard_alarm` `[0,1]` (0.3), `home_beacon` `[0,1]` (1.0), `food_density_ref` `>0` (50), `epsilon` `>0` (0.05), `grad_beta` `[0,8]` (2.0), `tau_cap` `(0,1]` (1.0, soft cap for HOME/FOOD; DANGER always hard-capped at `P_MAX`). Semantics and alarm/deposit behaviour: §4, §5.4. Runtime-tunable subset: §9.3.
 

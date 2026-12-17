@@ -2,7 +2,7 @@
 //
 // File layout (native byte order, little-endian on all supported platforms):
 //   "ANTS" | u32 format version | config | initial map (for reset) | grid layers (incl. heatmap
-//   counters) | RNG state | tick, next ant id | ant slots + free list | colonies + extras | metrics
+//   counters) | RNG state | tick, next ant id, rain | ant slots + free list | colonies + extras | metrics
 // state_hash() hashes exactly the bytes after the header, so equal hashes mean equal snapshots.
 // Derived layers (move_cost, evap_mod, hazard, passable), the species table and the decay factor
 // planes are rebuilt from the saved config and terrain, so a loaded run continues bit-identically.
@@ -24,7 +24,7 @@ namespace formicae {
 namespace {
 
 constexpr char MAGIC[4] = {'A', 'N', 'T', 'S'};
-constexpr uint32_t FORMAT_VERSION = 4;
+constexpr uint32_t FORMAT_VERSION = 5;
 
 class Writer {
   public:
@@ -230,6 +230,8 @@ template <class Ar, class T> void fields_caste(Ar &ar, T &c) {
     ar(c.defend_while_carrying);
     ar(c.war_weight);
     ar(c.famine_weight);
+    ar(c.guard_share);
+    ar(c.alarm_response);
 }
 
 template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
@@ -311,11 +313,27 @@ template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
     ar(c.rebuild_min_population);
     ar(c.rebuild_delay);
     ar(c.rebuild_enemy_radius);
+    ar(c.pantry_per_cell);
+    ar(c.guard_radius);
+    ar(c.guard_spacing);
+    ar(c.alarm_radius);
+    ar(c.alarm_ticks);
 
     auto &paths = cfg.paths;
     ar(paths.path_wear);
     ar(paths.path_overgrow);
     ar(paths.path_wear_halflife);
+
+    auto &climate = cfg.climate;
+    ar(climate.year_length);
+    ar(climate.season_food_swing);
+    ar(climate.winter_wither);
+    ar(climate.day_length);
+    ar(climate.night_activity);
+    ar(climate.rain_interval);
+    ar(climate.rain_duration);
+    ar(climate.rain_activity);
+    ar(climate.rain_washout);
 }
 
 template <class Ar, class T> void fields_map(Ar &ar, T &map) {
@@ -357,6 +375,9 @@ template <class Ar, class T> void fields_colony_extra(Ar &ar, T &x) {
     ar(x.recent_upkeep);
     ar(x.found_cooldown);
     ar(x.rebuild_timer);
+    ar(x.alarm_x);
+    ar(x.alarm_y);
+    ar(x.alarm_timer);
 }
 
 } // namespace
@@ -380,6 +401,7 @@ template <class Archive> void Engine::write_state(Archive &w) const {
     w(rng_.inc());
     w(tick_);
     w(next_ant_id_);
+    w(rain_left_);
     w(ants_);
     w(free_slots_);
     w(colonies_);
@@ -484,6 +506,7 @@ Engine Engine::load(const std::string &path) {
     e.rng_.restore(rng_state, rng_inc);
     r(e.tick_);
     r(e.next_ant_id_);
+    r(e.rain_left_);
     r(e.ants_);
     r(e.free_slots_);
     r(e.colonies_);

@@ -54,6 +54,8 @@ STATE_COLORS = {
     AntState.FIGHTING: (230, 25, 25),
     AntState.FLEEING: (215, 80, 255),
     AntState.FOUNDING: (60, 230, 120),
+    AntState.GUARDING: (70, 150, 255),
+    AntState.ALARMED: (255, 225, 60),
 }
 _STATE_LUT = np.zeros((256, 3), dtype=np.uint8)
 for _state, _rgb in STATE_COLORS.items():

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "formicae/combat.hpp"
+#include "formicae/defense.hpp"
 #include "formicae/engine.hpp"
 #include "formicae/founding.hpp"
 
@@ -473,7 +474,7 @@ void ant_update(Engine &e, int slot) {
 
     Grid &g = e.grid();
     const int cell = g.idx(a.x, a.y);
-    a.move_acc = std::min(2.0f, a.move_acc + st.speed);
+    a.move_acc = std::min(2.0f, a.move_acc + st.speed * e.activity());
     if (g.hazard[cell] > 0.0f) {
         a.health -= g.hazard[cell];
         e.deposit(a.species, Channel::Danger, cell, e.config().pheromone.hazard_alarm);
@@ -517,6 +518,10 @@ void ant_update(Engine &e, int slot) {
     }
     if (a.state == static_cast<uint8_t>(AntState::Fighting))
         resume_foraging(a);
+    // Guards and ants called by an alarm do not forage (spec 7.11).
+    if (a.state != static_cast<uint8_t>(AntState::Returning) && a.carried_volume <= 0.0f &&
+        defender_update(e, slot))
+        return;
 
     if (a.state == static_cast<uint8_t>(AntState::Searching)) {
         if (on_friendly_hill(e, a, cell))
@@ -543,7 +548,8 @@ void ant_update(Engine &e, int slot) {
         e.metrics().return_steps_sum[a.species] += a.trail_age;
         const int hill = g.hill_at(cell);
         const double energy = static_cast<double>(a.carried_volume) * a.carried_density;
-        e.colonies()[hill].stored_energy += energy;
+        store_energy(e, hill, energy);
+        // The full load counts as income even when the pantry is full: that is no famine.
         e.colony_extra(hill).recent_income += energy;  // feeds the caste feedback (spec 7.6)
         a.carried_volume = 0.0f;
         a.carried_density = 0.0f;

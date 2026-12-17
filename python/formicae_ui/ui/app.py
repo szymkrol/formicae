@@ -8,7 +8,7 @@ from formicae_ui.analytics import Analytics
 from formicae_ui.config import colony_slots
 from formicae_ui.types import Channel
 from formicae_ui.ui.camera import Camera
-from formicae_ui.ui.panels import STARVING_COLOR, ControlPanel, InspectorPanel
+from formicae_ui.ui.panels import STARVING_COLOR, ControlPanel, InspectorPanel, climate_label
 from formicae_ui.ui.renderer import (
     SPECIES_CASTE_COLORS,
     SPECIES_COLORS,
@@ -171,6 +171,7 @@ class App:
             ("Status", True),
             (f"tick {self.sim.tick}   {speed}", False),
             (f"fps {clock.get_fps():.0f}   tps {self.time.actual_tps:.0f}   {mode}", False),
+            (climate_label(self.sim.metrics(), self.config) or None, True),
             (self._current_status(), True),  # small font: file names are long
             ("", False),
             ("Overlay   (P, 1/2/3, [ ], T)", True),

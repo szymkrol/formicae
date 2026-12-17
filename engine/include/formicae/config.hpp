@@ -89,6 +89,9 @@ struct CasteDef {
     // Adaptive spawn weights (spec 7.6): added to caste_ratio[c] scaled by the colony's war and
     // famine pressure (each in [0, 1]). 0 keeps the caste's weight fixed.
     float war_weight = 0, famine_weight = 0;
+    // Defense (spec 7.11), shares in [0, 1] of this caste: ants that patrol the edge of their hill,
+    // and ants that come when their colony is attacked.
+    float guard_share = 0, alarm_response = 0;
 };
 
 struct PheromoneParams {
@@ -176,6 +179,17 @@ struct ColonyParams {
     uint32_t rebuild_min_population = 0;
     int rebuild_delay = 500;
     int rebuild_enemy_radius = 8;
+    // Pantry (spec 7.10): a hill of half-size r holds pantry_per_cell x (2r + 1)^2 energy; a
+    // delivery that does not fit is lost. 0 = unlimited.
+    float pantry_per_cell = 0.0f;
+    // Defense (spec 7.11). Guards (CasteDef::guard_share) patrol 1..guard_radius cells from the
+    // hill, at most one per guard_spacing cells of its edge. A hit on a colony calls its defenders
+    // (CasteDef::alarm_response) within alarm_radius cells (0 = off) to the spot until no hit has
+    // landed there for alarm_ticks.
+    int guard_radius = 2;
+    int guard_spacing = 4;
+    int alarm_radius = 0;
+    int alarm_ticks = 60;
     int max_hill_radius() const {
         return hill_radius + static_cast<int>(hill_growth_population.size());
     }
@@ -189,6 +203,25 @@ struct PathParams {
     float path_wear = 0.0f;
     float path_overgrow = 30.0f;
     float path_wear_halflife = 3000.0f;
+};
+
+// Seasons, day and night, rain (spec 3.1). Every cycle is off while its length or interval is 0.
+struct ClimateParams {
+    // Year: warmth runs from 0 (tick 0, mid-spring) over 1 (midsummer) to -1 (midwinter). Food
+    // spawns with probability x (1 + season_food_swing x warmth); in the cold half of the year
+    // each food cell on the ground withers away with probability up to winter_wither per tick.
+    int year_length = 0;
+    float season_food_swing = 0.8f;
+    float winter_wither = 0.0005f;
+    // Day: ant speed falls from full at noon to night_activity at midnight; tick 0 is a morning.
+    int day_length = 0;
+    float night_activity = 0.4f;
+    // Rain: showers start on average rain_interval dry ticks apart and last about rain_duration.
+    // They scale ant speed by rain_activity and wash rain_washout of all pheromone away per tick.
+    int rain_interval = 0;
+    int rain_duration = 200;
+    float rain_activity = 0.6f;
+    float rain_washout = 0.01f;
 };
 
 struct Config {
@@ -206,6 +239,7 @@ struct Config {
     FoodParams food;
     ColonyParams colony;
     PathParams paths;
+    ClimateParams climate;
 
     // Fills defaults (terrain table of spec 2, hostility matrix) for unset parts.
     void apply_defaults();

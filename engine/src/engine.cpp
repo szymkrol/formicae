@@ -66,6 +66,8 @@ void Engine::initialize(const MapData &map) {
     pending_deaths_.clear();
     next_ant_id_ = 0;
     tick_ = 0;
+    rain_left_ = 0;
+    activity_ = 1.0f;
     rng_.reseed(cfg_.sim_seed);
     metrics_.resize(static_cast<int>(cfg_.species.size()));
     place_hills(map.colonies);
@@ -142,6 +144,7 @@ uint64_t Engine::step(int n) {
     if (!initialized_)
         throw std::logic_error("engine is not initialized");
     for (int k = 0; k < n; ++k) {
+        climate_update();   // 0
         spawn_food_step();  // 1
         colony_phase();     // 2
         ant_phase();        // 3
@@ -321,6 +324,7 @@ void Engine::revive_colony(int colony) {
     x.recent_combat_losses = 0.0f;
     x.recent_income = x.recent_upkeep = 0.0;
     x.rebuild_timer = 0;
+    x.alarm_timer = 0;
     metrics_.colonies_alive[c.species] += 1;
     metrics_.colonies_rebuilt[c.species] += 1;
 }

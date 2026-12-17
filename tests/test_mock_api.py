@@ -79,7 +79,8 @@ def test_metrics_keys(sim):
     m = sim.metrics()
     for key in ("tick", "population", "births", "kills", "deaths_combat", "deaths_hazard",
                 "deaths_age", "deaths_orphan", "deaths_starvation", "colonies_alive", "deliveries",
-                "return_steps_sum", "food_total_volume", "food_total_energy"):
+                "return_steps_sum", "food_total_volume", "food_total_energy", "season", "daylight",
+                "raining"):
         assert key in m
 
 
@@ -263,6 +264,28 @@ def test_real_engine_founds_colonies_and_analytics_follow():
         if colonies[index]["alive"]:
             assert hills[colonies[index]["y"], colonies[index]["x"]] == index
     assert not np.isnan(analytics.series("energy")[-1, : len(colonies)]).any()
+
+
+def test_real_engine_reports_the_climate_and_the_pantry():
+    formicae = pytest.importorskip("formicae")
+    cfg = copy.deepcopy(CONFIG)
+    cfg["climate"].update(year_length=80, day_length=40, rain_interval=1, rain_duration=10)
+    sim = formicae.Simulation(cfg)
+    map_data = generate_map(42, 64, 64, 3, [0, 1, 2])
+    sim.initialize(map_data)
+    start = sim.metrics()
+    assert start["season"] == 0 and start["daylight"] == 0.5 and start["raining"] is False
+    seasons, rained = set(), False
+    for _ in range(80):
+        sim.step(1)
+        m = sim.metrics()
+        seasons.add(m["season"])
+        rained |= m["raining"]
+    assert seasons == {0, 1, 2, 3} and rained
+    x, y, _ = (int(v) for v in map_data["colonies"][0])
+    radius = cfg["colony"]["hill_radius"]
+    expected = cfg["colony"]["pantry_per_cell"] * (2 * radius + 1) ** 2
+    assert sim.cell_info(x, y)["colony"]["pantry_capacity"] == expected
 
 
 def test_population_per_caste(sim):

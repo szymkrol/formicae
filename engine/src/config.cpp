@@ -166,6 +166,8 @@ void Config::validate() const {
             within(cpath + ".defend_while_carrying", cd.defend_while_carrying, -1, 1);
             at_least(cpath + ".war_weight", cd.war_weight, 0);
             at_least(cpath + ".famine_weight", cd.famine_weight, 0);
+            within(cpath + ".guard_share", cd.guard_share, 0, 1);
+            within(cpath + ".alarm_response", cd.alarm_response, 0, 1);
         }
     }
 
@@ -235,6 +237,22 @@ void Config::validate() const {
     at_least("colony.queen_income", colony.queen_income, 0);
     within("colony.rebuild_delay", colony.rebuild_delay, 0, 1000000);
     within("colony.rebuild_enemy_radius", colony.rebuild_enemy_radius, 0, 4096);
+
+    at_least("colony.pantry_per_cell", colony.pantry_per_cell, 0);
+    within("colony.guard_radius", colony.guard_radius, 1, 64);
+    within("colony.guard_spacing", colony.guard_spacing, 1, 1000);
+    within("colony.alarm_radius", colony.alarm_radius, 0, 4096);
+    within("colony.alarm_ticks", colony.alarm_ticks, 1, 1000000);
+
+    within("climate.year_length", climate.year_length, 0, 100000000);
+    within("climate.season_food_swing", climate.season_food_swing, 0, 1);
+    within("climate.winter_wither", climate.winter_wither, 0, 1);
+    within("climate.day_length", climate.day_length, 0, 100000000);
+    within("climate.night_activity", climate.night_activity, 0, 1);
+    within("climate.rain_interval", climate.rain_interval, 0, 100000000);
+    within("climate.rain_duration", climate.rain_duration, 1, 1000000);
+    within("climate.rain_activity", climate.rain_activity, 0, 1);
+    within("climate.rain_washout", climate.rain_washout, 0, 1);
 
     at_least("paths.path_wear", paths.path_wear, 0);
     at_least("paths.path_overgrow", paths.path_overgrow, 0);

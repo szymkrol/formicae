@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <limits>
 
+#include "formicae/defense.hpp"
 #include "formicae/engine.hpp"
 
 namespace formicae {
@@ -77,18 +78,21 @@ void resolve_attack(Engine& e, int attacker_slot, const Target& target) {
   float armor = 0.0f;
   int cell = -1;
   int victim_species = -1;
+  int victim_colony = -1;
   if (target.kind == Target::Kind::Ant) {
     const Ant& victim = e.ants()[target.index];
     if (!is_alive(victim)) return;
     armor = e.stats_of(victim).armor;
     cell = g.idx(victim.x, victim.y);
     victim_species = victim.species;
+    victim_colony = victim.colony;
   } else {
     const ColonyRecord& colony = e.colonies()[target.index];
     if (!colony.alive) return;
     cell = adjacent_hill_cell(g, attacker, target.index);
     if (cell < 0) cell = g.idx(colony.x, colony.y);  // attacker is not next to the hill anymore
     victim_species = colony.species;
+    victim_colony = target.index;
   }
 
   if (rng.next_float() >= st.accuracy) return;  // miss
@@ -99,6 +103,7 @@ void resolve_attack(Engine& e, int attacker_slot, const Target& target) {
   const float alarm = e.config().pheromone.hit_alarm;
   e.deposit(attacker.species, Channel::Danger, cell, alarm);
   if (victim_species != attacker.species) e.deposit(victim_species, Channel::Danger, cell, alarm);
+  raise_alarm(e, victim_colony, cell);  // calls the victim's nestmates (7.11)
 
   if (target.kind == Target::Kind::Ant) {
     Ant& victim = e.ants()[target.index];

@@ -150,6 +150,8 @@ CasteDef caste_from_dict(const Section &s) {
     OPT(defend_while_carrying);
     OPT(war_weight);
     OPT(famine_weight);
+    OPT(guard_share);
+    OPT(alarm_response);
 #undef OPT
     return c;
 }
@@ -174,7 +176,7 @@ Config config_from_dict(const py::dict &d) {
     Config cfg;
     const Section root(reader, d, "",
                        {"world", "time", "pheromone", "movement", "food", "terrain", "species",
-                        "colony", "paths", "hostility", "render", "analytics", "seeds",
+                        "colony", "paths", "climate", "hostility", "render", "analytics", "seeds",
                         "max_ants_total", "enable_heatmaps"});
     root.get("max_ants_total", cfg.max_ants_total);
     root.get("enable_heatmaps", cfg.enable_heatmaps);
@@ -230,7 +232,7 @@ Config config_from_dict(const py::dict &d) {
                         {"name", "max_health_mul", "damage_mul", "armor_mul", "speed_mul",
                          "carry_mul", "cost_mul", "random_move_prob_add", "a_home_mul",
                          "a_food_mul", "danger_k_add", "defend_while_carrying", "war_weight",
-                         "famine_weight"})));
+                         "famine_weight", "guard_share", "alarm_response"})));
         });
         cfg.castes.push_back(castes);
     });
@@ -301,7 +303,8 @@ Config config_from_dict(const py::dict &d) {
                          "found_min_distance", "found_max_distance", "found_enemy_distance",
                          "found_max_ticks", "max_colonies", "queen_income",
                          "queen_income_population", "rebuild_min_population", "rebuild_delay",
-                         "rebuild_enemy_radius"});
+                         "rebuild_enemy_radius", "pantry_per_cell", "guard_radius",
+                         "guard_spacing", "alarm_radius", "alarm_ticks"});
         ColonyParams &cp = cfg.colony;
 #define OPT(n) c.get(#n, cp.n)
         OPT(hill_radius);
@@ -333,6 +336,11 @@ Config config_from_dict(const py::dict &d) {
         OPT(rebuild_min_population);
         OPT(rebuild_delay);
         OPT(rebuild_enemy_radius);
+        OPT(pantry_per_cell);
+        OPT(guard_radius);
+        OPT(guard_spacing);
+        OPT(alarm_radius);
+        OPT(alarm_ticks);
 #undef OPT
     }
 
@@ -342,6 +350,25 @@ Config config_from_dict(const py::dict &d) {
         ps.get("path_wear", cfg.paths.path_wear);
         ps.get("path_overgrow", cfg.paths.path_overgrow);
         ps.get("path_wear_halflife", cfg.paths.path_wear_halflife);
+    }
+
+    if (root.has("climate")) {
+        const Section cl(reader, root.at("climate"), "climate",
+                         {"year_length", "season_food_swing", "winter_wither", "day_length",
+                          "night_activity", "rain_interval", "rain_duration", "rain_activity",
+                          "rain_washout"});
+        ClimateParams &cp = cfg.climate;
+#define OPT(n) cl.get(#n, cp.n)
+        OPT(year_length);
+        OPT(season_food_swing);
+        OPT(winter_wither);
+        OPT(day_length);
+        OPT(night_activity);
+        OPT(rain_interval);
+        OPT(rain_duration);
+        OPT(rain_activity);
+        OPT(rain_washout);
+#undef OPT
     }
 
     if (root.has("hostility")) { // optional S x S matrix of 0/1
@@ -529,6 +556,9 @@ class Simulation {
         d["population_caste"] = by_caste;
         d["food_total_volume"] = m.food_total_volume;
         d["food_total_energy"] = m.food_total_energy;
+        d["season"] = engine_.season();
+        d["daylight"] = engine_.daylight();
+        d["raining"] = engine_.raining();
         return d;
     }
 
@@ -577,6 +607,7 @@ class Simulation {
             cd["health"] = c.health;
             cd["max_health"] = c.max_health;
             cd["stored_energy"] = c.stored_energy;
+            cd["pantry_capacity"] = pantry_capacity(engine_, h);
             cd["population"] = c.population;
             cd["starving"] = c.starving != 0;
             cd["hill_radius"] = c.hill_radius;

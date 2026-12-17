@@ -19,6 +19,7 @@ SECTIONS = {
     "species",
     "colony",
     "paths",
+    "climate",
     "hostility",
     "render",
     "analytics",
@@ -86,8 +87,24 @@ SECTION_KEYS = {
         "rebuild_min_population",
         "rebuild_delay",
         "rebuild_enemy_radius",
+        "pantry_per_cell",
+        "guard_radius",
+        "guard_spacing",
+        "alarm_radius",
+        "alarm_ticks",
     },
     "paths": {"path_wear", "path_overgrow", "path_wear_halflife"},
+    "climate": {
+        "year_length",
+        "season_food_swing",
+        "winter_wither",
+        "day_length",
+        "night_activity",
+        "rain_interval",
+        "rain_duration",
+        "rain_activity",
+        "rain_washout",
+    },
     "seeds": {"sim_seed"},
     "render": {"window", "sidebar_width", "target_fps"},
     "analytics": {"sample_every_ticks", "redraw_seconds", "history_samples"},
@@ -149,6 +166,8 @@ CASTE_KEYS = {
     "defend_while_carrying",
     "war_weight",
     "famine_weight",
+    "guard_share",
+    "alarm_response",
 }
 # Terrain ids of spec section 2: the engine indexes the terrain table by id, so order matters.
 TERRAIN_NAMES = ("GRASS", "SAND", "MUD", "PATH", "ROCK", "WATER", "THORNS")
@@ -201,6 +220,8 @@ CASTE_RANGES = {
     "danger_k_add": (None, None, False),
     "war_weight": (0, None, False),
     "famine_weight": (0, None, False),
+    "guard_share": (0, 1, False),
+    "alarm_response": (0, 1, False),
 }
 
 
@@ -374,12 +395,17 @@ def validate_config(cfg: Any) -> list[str]:
             _check_number_range(colony, key, f"colony.{key}", problems, 0, None)
         _check_hill_growth(colony, problems)
         _check_founding(colony, problems)
-        _check_number_range(colony, "queen_income", "colony.queen_income", problems, 0, None)
+        for key in ("queen_income", "pantry_per_cell"):
+            _check_number_range(colony, key, f"colony.{key}", problems, 0, None)
         for key, low, high in (
             ("queen_income_population", 0, 2**32 - 1),
             ("rebuild_min_population", 0, 2**32 - 1),
             ("rebuild_delay", 0, 1_000_000),
             ("rebuild_enemy_radius", 0, 4096),
+            ("guard_radius", 1, 64),
+            ("guard_spacing", 1, 1000),
+            ("alarm_radius", 0, 4096),
+            ("alarm_ticks", 1, 1_000_000),
         ):
             _check_int_range(colony, key, f"colony.{key}", problems, low, high)
 
@@ -397,6 +423,20 @@ def validate_config(cfg: Any) -> list[str]:
             and wear > 0 and overgrow >= wear
         ):
             problems.append("paths.path_overgrow must be < paths.path_wear")
+
+    climate = cfg.get("climate")
+    if isinstance(climate, dict):
+        for key, low, high in (
+            ("year_length", 0, 100_000_000),
+            ("day_length", 0, 100_000_000),
+            ("rain_interval", 0, 100_000_000),
+            ("rain_duration", 1, 1_000_000),
+        ):
+            _check_int_range(climate, key, f"climate.{key}", problems, low, high)
+        for key in (
+            "season_food_swing", "winter_wither", "night_activity", "rain_activity", "rain_washout",
+        ):
+            _check_number_range(climate, key, f"climate.{key}", problems, 0, 1)
 
     seeds = cfg.get("seeds")
     if isinstance(seeds, dict):

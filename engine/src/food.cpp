@@ -89,7 +89,7 @@ void Engine::spawn_food_step() {
     if (tick_ == 0 || fp.spawn_interval <= 0 ||
         tick_ % static_cast<uint64_t>(fp.spawn_interval) != 0)
         return;
-    if (rng_.next_float() >= fp.spawn_prob)
+    if (rng_.next_float() >= fp.spawn_prob * food_abundance()) // seasons: spec 3.1
         return;
 
     int food_cells = 0;

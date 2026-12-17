@@ -35,6 +35,10 @@ struct ColonyExtra {
   double recent_upkeep = 0.0;  // upkeep owed, whether or not it could be paid
   uint32_t found_cooldown = 0;  // ticks until this colony may send the next founder (7.8)
   uint32_t rebuild_timer = 0;   // ticks after destruction before survivors may rebuild (7.9)
+  // Defense (7.11). guard_scale is recomputed by every colony_update(), so snapshots skip it.
+  float guard_scale = 0.0f;     // factor on guard_share that keeps guards within the hill's posts
+  int16_t alarm_x = 0, alarm_y = 0;  // last attack, valid while alarm_timer > 0
+  uint32_t alarm_timer = 0;     // ticks until the alarm fades
 };
 
 }  // namespace formicae
@@ -45,7 +49,7 @@ struct ColonyExtra {
 namespace formicae {
 class Engine;
 
-// Pipeline step 2, once per live colony: upkeep (7.5), hill growth (7.7), founding (7.8), then
+// Pipeline step 2, once per live colony: defense (7.11), upkeep (7.5), hill growth (7.7), founding (7.8), then
 // the spawn rule (7.2).
 void colony_update(Engine& e, int colony);
 
@@ -55,6 +59,12 @@ int find_free_footprint_cell(Engine& e, int colony);
 // Spawn weights of `colony` right now: caste_ratio plus each caste's war_weight and
 // famine_weight scaled by the colony's war and famine pressure (7.6). Zero beyond caste_count.
 std::array<float, MAX_CASTES> effective_caste_ratio(const Engine& e, int colony);
+
+// Energy the hill of `colony` can hold at its current size (7.10); 0 = unlimited.
+double pantry_capacity(const Engine& e, int colony);
+
+// Adds `energy` to the store as far as it fits in the pantry (7.10); the rest is lost.
+void store_energy(Engine& e, int colony, double energy);
 
 // Pipeline step 2, once per destroyed colony: rebuild by survivors (7.9).
 void ruin_update(Engine& e, int colony);

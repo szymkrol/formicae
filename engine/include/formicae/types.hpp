@@ -32,6 +32,8 @@ enum class AntState : uint8_t {
     Fighting = 2,
     Fleeing = 3,
     Founding = 4, // founder carrying an endowment to a new hill site (spec 7.8)
+    Guarding = 5, // patrolling the edge of its hill (spec 7.11)
+    Alarmed = 6,  // on its way to, or waiting at, an attack on its colony (spec 7.11)
     Dead = 255
 };
 

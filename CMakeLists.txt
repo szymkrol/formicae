@@ -21,11 +21,13 @@ add_library(formicae_engine STATIC
         engine/src/engine.cpp
         engine/src/pheromones.cpp
         engine/src/food.cpp
+        engine/src/climate.cpp
         engine/src/io.cpp
         engine/src/species.cpp
         engine/src/ai.cpp
         engine/src/colony.cpp
         engine/src/founding.cpp
+        engine/src/defense.cpp
         engine/src/combat.cpp
 )
 target_include_directories(formicae_engine PUBLIC engine/include)

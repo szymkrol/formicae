@@ -1,8 +1,9 @@
-// colony.cpp - colony lifecycle (spec sections 7.2, 7.3, 7.5-7.9). Owner: P3 (M2).
+// colony.cpp - colony lifecycle (spec sections 7.2, 7.3, 7.5-7.10). Owner: P3 (M2).
 #include "formicae/colony.hpp"
 
 #include <algorithm>
 
+#include "formicae/defense.hpp"
 #include "formicae/engine.hpp"
 #include "formicae/founding.hpp"
 
@@ -176,6 +177,19 @@ std::array<float, MAX_CASTES> effective_caste_ratio(const Engine& e, int colony)
   return ratio;
 }
 
+double pantry_capacity(const Engine& e, int colony) {
+  const int side = 2 * e.colonies()[colony].hill_radius + 1;
+  return static_cast<double>(e.config().colony.pantry_per_cell) * side * side;
+}
+
+void store_energy(Engine& e, int colony, double energy) {
+  double& stored = e.colonies()[colony].stored_energy;
+  const double capacity = pantry_capacity(e, colony);
+  // A store above capacity (starting energy, reclaimed loot) is kept, but takes nothing more.
+  if (capacity > 0.0) energy = std::clamp(capacity - stored, 0.0, energy);
+  stored += energy;
+}
+
 // Whether survivors of destroyed `colony` may rebuild now (spec 7.9): its center cell is free of
 // other hills and no hostile ant is within rebuild_enemy_radius cells (Chebyshev).
 bool ruin_is_safe(const Engine& e, int colony) {
@@ -208,8 +222,9 @@ void colony_update(Engine& e, int colony) {
   ColonyRecord& c = e.colonies()[colony];
   const ColonyParams& params = e.config().colony;
   // The queen keeps a small nest going, so one that lost its ants can restart (7.9).
-  if (c.population < params.queen_income_population) c.stored_energy += params.queen_income;
+  if (c.population < params.queen_income_population) store_energy(e, colony, params.queen_income);
   decay_caste_feedback(e, extra);
+  defense_update(e, colony);
   const double upkeep = colony_upkeep(e, colony);
   pay_upkeep(e, colony, upkeep);
   grow_hill(e, colony);
@@ -243,6 +258,7 @@ void on_colony_destroyed(Engine& e, int colony) {
   c.alive = 0;
   c.health = 0.0f;
   c.starving = 0;  // survivors fall under the orphan rule instead
+  e.colony_extra(colony).alarm_timer = 0;
   e.colony_extra(colony).rebuild_timer = static_cast<uint32_t>(e.config().colony.rebuild_delay);
 
   // Clear only cells that still belong to this colony (footprints may overlap).

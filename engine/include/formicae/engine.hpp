@@ -89,6 +89,14 @@ class Engine {
     const Metrics &metrics() const { return metrics_; }
     bool hostile(int species_a, int species_b) const { return cfg_.hostile[species_a][species_b]; }
 
+    // --- climate (spec 3.1) ---------------------------------------------------------------------
+    float warmth() const;         // -1 midwinter .. 1 midsummer; 0 without seasons
+    int season() const;           // 0 spring, 1 summer, 2 autumn, 3 winter; -1 without seasons
+    float daylight() const;       // 0 midnight .. 1 noon; 1 without day and night
+    bool raining() const { return rain_left_ > 0; }
+    float activity() const { return activity_; } // factor on every ant's speed this tick
+    float food_abundance() const;                // factor on the food spawn probability
+
     // --- ant and food helpers used by M2 -------------------------------------------------------
     // Creates an ant of `colony` on free cell `cell`; returns its slot or -1 (cap reached / cell
     // taken).
@@ -126,6 +134,8 @@ class Engine {
     };
 
     // Pipeline steps of spec section 3.
+    void climate_update();  // 0  P1: rain, activity, winter food loss (3.1)
+    void wither_food();
     void spawn_food_step(); // 1  P3: dynamic food spawning (7.4)
     void colony_phase();    // 2  calls colony_update() for every live colony
     void ant_phase();       // 3  calls ant_update() for every live ant, direction alternates
@@ -167,6 +177,8 @@ class Engine {
     MapData initial_map_; // kept for reset()
     uint64_t tick_ = 0;
     uint32_t next_ant_id_ = 0;
+    uint32_t rain_left_ = 0; // remaining ticks of the current shower
+    float activity_ = 1.0f;  // recomputed by climate_update()
     bool initialized_ = false;
 };
 

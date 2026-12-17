@@ -13,7 +13,12 @@ from formicae_ui.config import load_config  # noqa: E402
 from formicae_ui.mapgen import generate_map  # noqa: E402
 from formicae_ui.ui.app import App  # noqa: E402
 from formicae_ui.ui.camera import Camera  # noqa: E402
-from formicae_ui.ui.panels import TUNABLE_PARAMS, ControlPanel, InspectorPanel  # noqa: E402
+from formicae_ui.ui.panels import (  # noqa: E402
+    TUNABLE_PARAMS,
+    ControlPanel,
+    InspectorPanel,
+    climate_label,
+)
 from formicae_ui.ui.renderer import Renderer  # noqa: E402
 
 CONFIG = load_config(Path(__file__).parent.parent / "configs" / "default.json")
@@ -68,7 +73,7 @@ def test_inspector_flags_starving_colony_and_spawn_mix():
         "pheromone": [[0.0, 0.0, 0.0]] * len(NAMES), "ant": None,
         "colony": {
             "index": 1, "species": 0, "alive": True, "health": 900.0, "max_health": 1000.0,
-            "stored_energy": 0.0, "population": 12, "starving": True,
+            "stored_energy": 0.0, "pantry_capacity": 5000.0, "population": 12, "starving": True,
             "caste_weights": [3.0, 0.0, 1.0, 0.0],
         },
     }
@@ -76,8 +81,16 @@ def test_inspector_flags_starving_colony_and_spawn_mix():
     panel = InspectorPanel((0, 0, 200, 300), NAMES)
     panel.select(sim, 3, 4)
     texts = _texts(panel)
-    assert "energy 0  starving" in texts
+    assert "energy 0/5000  starving" in texts
     assert "spawn mix 75/0/25/0 %" in texts
+
+
+def test_climate_label_names_only_what_the_config_enables():
+    off = {"season": -1, "daylight": 1.0, "raining": False}
+    assert climate_label(off, {}) == ""
+    night = {"season": 3, "daylight": 0.2, "raining": True}
+    assert climate_label(night, {"climate": {"day_length": 100}}) == "winter, night, rain"
+    assert climate_label({**night, "raining": False}, {}) == "winter"
 
 
 def test_inspector_refresh_follows_the_simulation():

@@ -3,9 +3,12 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 #include "formicae/ai.hpp"
 #include "formicae/combat.hpp"
+#include "formicae/defense.hpp"
 #include "formicae/engine.hpp"
 
 using namespace formicae;
@@ -480,6 +483,154 @@ void test_survivors_rebuild_a_destroyed_colony() {
   assert(e.metrics().colonies_alive[0] == 1 && e.metrics().colonies_rebuilt[0] == 1);
 }
 
+void test_pantry_grows_with_the_hill() {
+  Config cfg = two_species_config();
+  cfg.colony.hill_radius = 1;
+  cfg.colony.pantry_per_cell = 10.0f;
+  cfg.colony.initial_energy = 0.0f;
+  Engine e(cfg);
+  MapData m = open_map(32, 32);
+  m.colonies = {{16, 16, 0}};
+  e.initialize(m);
+  ColonyRecord& c = e.colonies()[0];
+  assert(pantry_capacity(e, 0) == 90.0);  // 10 x 3 x 3
+
+  // A returning ant delivers 2 x 50 = 100 energy: 90 fit, the rest is lost, all of it is income.
+  const int slot = e.spawn_ant(0, 0, e.grid().idx(16, 16));
+  Ant& a = e.ants()[slot];
+  a.state = static_cast<uint8_t>(AntState::Returning);
+  a.carried_volume = 2.0f;
+  a.carried_density = 50.0f;
+  ant_update(e, slot);
+  assert(a.state == static_cast<uint8_t>(AntState::Searching) && a.carried_volume == 0.0f);
+  assert(c.stored_energy == 90.0 && e.colony_extra(0).recent_income == 100.0);
+
+  c.hill_radius = 2;
+  store_energy(e, 0, 1000.0);
+  assert(c.stored_energy == 250.0);
+  c.stored_energy = 400.0;  // above capacity: kept, but nothing is added
+  store_energy(e, 0, 1.0);
+  assert(c.stored_energy == 400.0);
+}
+
+Config defense_config() {
+  Config cfg = two_species_config();
+  CasteDef fighter;
+  fighter.name = "FIGHTER";
+  fighter.carry_mul = 0.0f;
+  cfg.castes = {{CasteDef{}, fighter}, {}};
+  cfg.colony.initial_energy = 0.0f;  // only the ants a test spawns
+  cfg.food.spawn_prob = 0.0f;
+  return cfg;
+}
+
+int count_state(const Engine& e, AntState state) {
+  int n = 0;
+  for (const Ant& a : e.ants()) n += a.state == static_cast<uint8_t>(state);
+  return n;
+}
+
+void test_guards_patrol_the_edge_of_the_hill() {
+  Config cfg = defense_config();
+  cfg.castes[0][1].guard_share = 1.0f;
+  cfg.colony.guard_radius = 2;
+  cfg.colony.guard_spacing = 4;
+  Engine e(cfg);
+  MapData m = open_map(48, 48);
+  m.colonies = {{24, 24, 0}};
+  e.initialize(m);
+  const Grid& g = e.grid();
+  // 3 fighters guard; foragers never do. Radius 2 has 24 / 4 = 6 posts, so all three get one.
+  for (int k = 0; k < 3; ++k) e.spawn_ant(0, 1, g.idx(23 + k, 24));
+  for (int k = 0; k < 3; ++k) e.spawn_ant(0, 0, g.idx(23 + k, 23));
+  e.step(50);
+  std::vector<bool> visited(static_cast<size_t>(g.cells()), false);
+  int in_band = 0, samples = 0, sides = 0;
+  for (int t = 0; t < 600; ++t) {
+    e.step(1);
+    assert(count_state(e, AntState::Guarding) == 3);
+    for (const Ant& a : e.ants()) {
+      if (a.state != static_cast<uint8_t>(AntState::Guarding)) continue;
+      assert(a.caste == 1);
+      const int d = std::max(std::abs(a.x - 24), std::abs(a.y - 24)) - 2;
+      in_band += d >= 1 && d <= 2;
+      ++samples;
+      visited[g.idx(a.x, a.y)] = true;
+    }
+  }
+  assert(in_band > samples * 8 / 10);
+  // They walk all the way around instead of standing at one spot.
+  for (int cell : {g.idx(24, 21), g.idx(27, 24), g.idx(24, 27), g.idx(21, 24)}) sides += visited[cell];
+  assert(sides == 4);
+
+  // Guards leave the foragers room: many fighters, still about one guard per post.
+  for (int k = 0; k < 40; ++k) e.spawn_ant(0, 1, g.idx(2 + k, 2));
+  colony_update(e, 0);
+  assert(std::abs(e.colony_extra(0).guard_scale * 43.0f - 6.0f) < 1e-4f);
+
+  // Without a hill there is nothing to guard.
+  on_colony_destroyed(e, 0);
+  e.step(1);
+  assert(count_state(e, AntState::Guarding) == 0);
+}
+
+void test_alarm_calls_defenders_to_the_attack() {
+  Config cfg = defense_config();
+  cfg.castes[0][1].alarm_response = 1.0f;
+  cfg.colony.alarm_radius = 20;
+  cfg.colony.alarm_ticks = 30;
+  Engine e(cfg);
+  MapData m = open_map(64, 64);
+  m.colonies = {{16, 32, 0}, {60, 60, 1}};
+  e.initialize(m);
+  const Grid& g = e.grid();
+  const int near_fighter = e.spawn_ant(0, 1, g.idx(22, 32));
+  const int far_fighter = e.spawn_ant(0, 1, g.idx(36, 5));
+  const int worker = e.spawn_ant(0, 0, g.idx(22, 36));
+  const int victim = e.spawn_ant(0, 0, g.idx(36, 32));
+  const int attacker = e.spawn_ant(1, 0, g.idx(37, 32));
+  e.ants()[victim].health = 10.0f;
+
+  const ColonyExtra& x = e.colony_extra(0);
+  assert(x.alarm_timer == 0);
+  while (x.alarm_timer == 0) resolve_attack(e, attacker, Target{Target::Kind::Ant, victim});
+  assert(x.alarm_x == 36 && x.alarm_y == 32 && x.alarm_timer == 30);
+  assert(e.colony_extra(1).alarm_timer == 0);  // the attacker's own colony is not alarmed
+
+  // A hit farther from the hill does not distract the colony, one closer to it does.
+  raise_alarm(e, 0, g.idx(50, 32));
+  assert(x.alarm_x == 36);
+  e.kill_ant(attacker, DeathCause::Age);  // keep the fight from disturbing the walk
+  for (int t = 0; t < 25; ++t) e.step(1);
+  assert(e.ants()[near_fighter].state == static_cast<uint8_t>(AntState::Alarmed));
+  assert(std::abs(e.ants()[near_fighter].x - 36) <= 4 && std::abs(e.ants()[near_fighter].y - 32) <= 4);
+  assert(e.ants()[far_fighter].state == static_cast<uint8_t>(AntState::Searching));
+  assert(e.ants()[worker].state == static_cast<uint8_t>(AntState::Searching));
+  raise_alarm(e, 0, g.idx(20, 32));
+  assert(x.alarm_x == 20 && x.alarm_timer == 30);
+
+  for (int t = 0; t < 31; ++t) e.step(1);  // no further hit: the alarm fades
+  assert(x.alarm_timer == 0 && count_state(e, AntState::Alarmed) == 0);
+}
+
+void test_guards_only_leave_the_edge_for_an_attack_on_the_hill() {
+  Config cfg = defense_config();
+  cfg.castes[0][1].guard_share = 1.0f;
+  cfg.castes[0][1].alarm_response = 1.0f;
+  cfg.colony.alarm_radius = 40;
+  Engine e(cfg);
+  MapData m = open_map(64, 64);
+  m.colonies = {{32, 32, 0}};
+  e.initialize(m);
+  e.spawn_ant(0, 1, e.grid().idx(32, 29));
+  raise_alarm(e, 0, e.grid().idx(50, 32));
+  e.step(1);
+  assert(count_state(e, AntState::Guarding) == 1);
+  raise_alarm(e, 0, e.grid().idx(35, 32));  // at the hill's edge
+  e.step(1);
+  assert(count_state(e, AntState::Alarmed) == 1);
+}
+
 int main() {
   test_spawning();
   test_hill_full_postpones();
@@ -494,6 +645,10 @@ int main() {
   test_killed_founder_drops_its_endowment();
   test_queen_income_restarts_an_empty_nest();
   test_survivors_rebuild_a_destroyed_colony();
+  test_pantry_grows_with_the_hill();
+  test_guards_patrol_the_edge_of_the_hill();
+  test_alarm_calls_defenders_to_the_attack();
+  test_guards_only_leave_the_edge_for_an_attack_on_the_hill();
   std::puts("p3_checks: OK");
   return 0;
 }

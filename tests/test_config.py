@@ -68,6 +68,44 @@ def test_unknown_nested_keys_are_reported():
         (("food", "volume_min"), 250, "food.volume_min"),
         (("food", "density_max"), 51, "food.density_max"),
         (("colony", "hill_radius"), -1, "colony.hill_radius"),
+        (("colony", "upkeep_rate"), -0.1, "colony.upkeep_rate"),
+        (("colony", "starvation_loss"), 1.5, "colony.starvation_loss"),
+        (("colony", "upkeep_free_population"), -1, "colony.upkeep_free_population"),
+        (("colony", "upkeep_reserve_ticks"), -1, "colony.upkeep_reserve_ticks"),
+        (("colony", "caste_adapt_tau"), 0.5, "colony.caste_adapt_tau"),
+        (("colony", "war_ref"), 0, "colony.war_ref"),
+        (("colony", "hill_growth_cost"), -1, "colony.hill_growth_cost"),
+        (("colony", "found_energy"), -1, "colony.found_energy"),
+        (("colony", "found_endowment"), 0, "colony.found_endowment"),
+        (("colony", "found_cooldown"), -1, "colony.found_cooldown"),
+        (("colony", "found_min_distance"), 0, "colony.found_min_distance"),
+        (("colony", "found_enemy_distance"), -1, "colony.found_enemy_distance"),
+        (("colony", "found_max_ticks"), 70000, "colony.found_max_ticks"),
+        (("colony", "max_colonies"), 0, "colony.max_colonies"),
+        (("colony", "queen_income"), -1, "colony.queen_income"),
+        (("colony", "rebuild_delay"), -1, "colony.rebuild_delay"),
+        (("colony", "rebuild_enemy_radius"), -1, "colony.rebuild_enemy_radius"),
+        (("colony", "pantry_per_cell"), -1, "colony.pantry_per_cell"),
+        (("colony", "guard_radius"), 0, "colony.guard_radius"),
+        (("colony", "guard_spacing"), 0, "colony.guard_spacing"),
+        (("colony", "alarm_radius"), -1, "colony.alarm_radius"),
+        (("colony", "alarm_ticks"), 0, "colony.alarm_ticks"),
+        (("climate", "year_length"), -1, "climate.year_length"),
+        (("climate", "season_food_swing"), 1.5, "climate.season_food_swing"),
+        (("climate", "winter_wither"), -0.1, "climate.winter_wither"),
+        (("climate", "day_length"), 0.5, "climate.day_length"),
+        (("climate", "night_activity"), 1.5, "climate.night_activity"),
+        (("climate", "rain_interval"), -1, "climate.rain_interval"),
+        (("climate", "rain_duration"), 0, "climate.rain_duration"),
+        (("climate", "rain_activity"), -1, "climate.rain_activity"),
+        (("climate", "rain_washout"), 2, "climate.rain_washout"),
+        (("paths", "path_wear"), -1, "paths.path_wear"),
+        (("paths", "path_wear_halflife"), 0, "paths.path_wear_halflife"),
+        (("colony", "hill_ring_health"), -1, "colony.hill_ring_health"),
+        (("colony", "hill_growth_population"), 5, "colony.hill_growth_population"),
+        (("colony", "hill_growth_population"), [0], "colony.hill_growth_population[0]"),
+        (("colony", "hill_growth_population"), [50, 10], "colony.hill_growth_population[1]"),
+        (("colony", "hill_growth_population"), [1] * 63, "hill_growth_population entries"),
         (("seeds", "sim_seed"), -1, "seeds.sim_seed"),
         (("render", "window"), [1280, True], "render.window"),
         (("analytics", "sample_every_ticks"), 0, "analytics.sample_every_ticks"),
@@ -76,6 +114,11 @@ def test_unknown_nested_keys_are_reported():
         (("species", 0, "max_age"), 1.5, "species[0].max_age"),
         (("species", 0, "defend_while_carrying"), 1, "species[0].defend_while_carrying"),
         (("species", 0, "castes"), [{"speed_mul": -1}], "species[0].castes[0].speed_mul"),
+        (("species", 0, "castes"), [{"war_weight": -1}], "species[0].castes[0].war_weight"),
+        (("species", 0, "castes"), [{"famine_weight": -1}], "species[0].castes[0].famine_weight"),
+        (("species", 0, "castes"), [{"guard_share": 2}], "species[0].castes[0].guard_share"),
+        (("species", 0, "castes"), [{"alarm_response": -1}],
+         "species[0].castes[0].alarm_response"),
     ],
 )
 def test_invalid_values_report_their_path(path, value, message):
@@ -262,6 +305,11 @@ def test_engine_accepts_default_config():
         (lambda c: c["colony"].update(loot_density=0), "colony.loot_density must be > 0"),
         (lambda c: c["movement"].update(nav_max=0.1),
          "movement.nav_max must be >= movement.nav_min"),
+        (lambda c: c["climate"].update(drought=1), "unknown key 'climate.drought'"),
+        (lambda c: c["climate"].update(rain_washout=2), "climate.rain_washout must be in [0, 1]"),
+        (lambda c: c["colony"].update(guard_spacing=0), "colony.guard_spacing must be in"),
+        (lambda c: c["species"][0]["castes"][3].update(guard_share=2),
+         "species[0].castes[3].guard_share must be in [0, 1]"),
         (lambda c: c["terrain"][0].update(name="SAND"), "terrain[0].name must be GRASS"),
         (lambda c: c["species"][0].update(speed=float("nan")),
          "species[0].speed must be in (0, 1]"),
@@ -319,18 +367,50 @@ def test_caste_scenario_spawns_every_caste():
 
 
 def test_default_caste_ratio_matches_a_config_without_castes():
-    """Spec 5.2 acceptance: castes with the default ratio [1, 0, 0, 0] change nothing."""
+    """Spec 5.2 acceptance: castes with the default ratio [1, 0, 0, 0] and no adaptive weights
+    (spec 7.6) change nothing."""
     formicae = pytest.importorskip("formicae")
     from formicae_ui.mapgen import generate_map
 
+    with_castes = valid_config()
+    for species in with_castes["species"]:
+        species["caste_ratio"] = [1, 0, 0, 0]
+        for caste in species["castes"]:
+            caste.pop("war_weight", None)
+            caste.pop("famine_weight", None)
     plain = valid_config()
     for species in plain["species"]:
         species.pop("castes")
         species.pop("caste_ratio")
     runs = []
-    for cfg in (valid_config(), plain):
+    for cfg in (with_castes, plain):
         sim = formicae.Simulation(cfg)
         sim.initialize(generate_map(42, 96, 96, 3, [0, 1, 2]))
         sim.step(600)
         runs.append((sim.ants().tobytes(), sim.pheromones().tobytes(), sim.colonies().tobytes()))
     assert runs[0] == runs[1]
+
+
+def test_founding_cross_checks():
+    cfg = valid_config()
+    cfg["colony"].update(found_energy=500, found_endowment=800,
+                         found_min_distance=50, found_max_distance=20)
+    problems = validate_config(cfg)
+    assert "colony.found_endowment must be <= colony.found_energy" in problems
+    assert "colony.found_min_distance must be <= colony.found_max_distance" in problems
+
+
+def test_colony_slots_cover_founded_colonies():
+    from formicae_ui.config import colony_slots
+
+    assert colony_slots({}, 3) == 3
+    assert colony_slots({"found_energy": 0, "max_colonies": 20}, 3) == 3
+    assert colony_slots({"found_energy": 100, "max_colonies": 20}, 3) == 20
+
+
+def test_path_thresholds_are_ordered():
+    cfg = valid_config()
+    cfg["paths"] = {"path_wear": 10, "path_overgrow": 10}
+    assert "paths.path_overgrow must be < paths.path_wear" in validate_config(cfg)
+    cfg["paths"]["path_wear"] = 0  # disabled: the order does not matter
+    assert not validate_config(cfg)

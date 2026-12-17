@@ -49,10 +49,39 @@ std::vector<CasteDef> planned_castes() {
 
 Config stress_config() {
   Config cfg = base_config();
-  cfg.castes.assign(cfg.species.size(), planned_castes());
+  std::vector<CasteDef> castes = planned_castes();
+  castes[2].famine_weight = 0.5f;  // adaptive weights (spec 7.6) on top of the fixed ratio
+  castes[3].war_weight = 0.5f;
+  castes[3].guard_share = 0.4f;
+  castes[3].alarm_response = 1.0f;
+  cfg.castes.assign(cfg.species.size(), castes);
   for (auto& s : cfg.species) s.caste_ratio = {0.4f, 0.2f, 0.25f, 0.15f};
   cfg.enable_heatmaps = true;
   cfg.movement.friendly_swap = true;
+  cfg.colony.upkeep_rate = 0.0002f;  // exercises starvation deaths and the store bookkeeping
+  cfg.colony.hill_growth_population = {15, 40};  // and hill growth with its energy cost
+  cfg.colony.hill_growth_cost = 100.0f;
+  cfg.colony.hill_ring_health = 200.0f;
+  cfg.colony.found_energy = 1500.0f;  // and colony founding (spec 7.8)
+  cfg.colony.found_endowment = 500.0f;
+  cfg.colony.found_min_population = 20;
+  cfg.colony.found_cooldown = 300;
+  cfg.colony.found_min_distance = 15;
+  cfg.colony.found_max_distance = 40;
+  cfg.colony.found_enemy_distance = 20;
+  cfg.colony.max_colonies = 12;
+  cfg.colony.queen_income = 0.2f;  // recovery (spec 7.9)
+  cfg.colony.rebuild_min_population = 3;
+  cfg.colony.rebuild_delay = 100;
+  cfg.paths.path_wear = 20.0f;  // and worn paths (spec 2.1)
+  cfg.paths.path_overgrow = 5.0f;
+  cfg.paths.path_wear_halflife = 500.0f;
+  cfg.climate.year_length = 1200;  // and the climate (spec 3.1)
+  cfg.climate.day_length = 200;
+  cfg.climate.rain_interval = 300;
+  cfg.climate.rain_duration = 60;
+  cfg.colony.pantry_per_cell = 200.0f;  // and the pantry (spec 7.10)
+  cfg.colony.alarm_radius = 20;         // and the defense (spec 7.11)
   return cfg;
 }
 
@@ -106,8 +135,14 @@ void check_invariants(const Engine& e) {
     assert(hill == NO_HILL || colonies[hill].species == a.species);  // never inside an enemy hill
     const ResolvedStats& st = e.stats_of(a);
     assert(a.health > 0.0f && a.health <= st.max_health);
-    assert(a.carried_volume >= 0.0f && a.carried_volume <= st.carry_capacity + 1e-4f);
-    assert(a.state <= static_cast<uint8_t>(AntState::Fleeing));
+    assert(a.state <= static_cast<uint8_t>(AntState::Alarmed));
+    if (a.state == static_cast<uint8_t>(AntState::Founding)) {  // cargo is the endowment (7.8)
+      const float endowment = a.carried_volume * a.carried_density;
+      assert(std::abs(endowment - e.config().colony.found_endowment) < 1e-2f);
+      assert(a.trail_age < e.config().colony.found_max_ticks);
+    } else {
+      assert(a.carried_volume >= 0.0f && a.carried_volume <= st.carry_capacity + 1e-4f);
+    }
     assert(a.move_acc >= 0.0f && a.move_acc <= 2.0f);
     assert(a.age < st.max_age);
     ++live[a.species];
@@ -123,16 +158,26 @@ void check_invariants(const Engine& e) {
       assert(o < static_cast<int>(ants.size()) && is_alive(ants[o]));
     }
     assert(std::isfinite(g.food_volume[i]) && g.food_volume[i] >= 0.0f);
+    const TerrainDef& t = e.config().terrain[g.terrain[i]];  // derived layers follow terrain
+    assert(g.move_cost[i] == t.move_cost && g.evap_mod[i] == t.evap_mod &&
+           g.passable[i] == (t.passable ? 1 : 0));
+    if (!g.natural_terrain.empty())  // a cell is its natural terrain or a worn PATH
+      assert(g.terrain[i] == g.natural_terrain[i] ||
+             g.terrain[i] == static_cast<uint8_t>(Terrain::Path));
     assert(std::isfinite(g.food_density[i]) && g.food_density[i] >= 0.0f);
     const int h = g.hill_at(i);
     assert(h == NO_HILL || colonies[h].alive);  // destroyed colonies leave no footprint
+    if (h != NO_HILL) {  // footprints stay inside the colony's current radius (spec 7.7)
+      const ColonyRecord& c = colonies[h];
+      assert(std::abs(g.x_of(i) - c.x) <= c.hill_radius && std::abs(g.y_of(i) - c.y) <= c.hill_radius);
+    }
   }
   assert(occupied == alive);
   for (float p : g.pher) assert(std::isfinite(p) && p >= 0.0f && p <= P_MAX);
 
   for (int s = 0; s < S; ++s) {
     const int64_t deaths = m.deaths_combat[s] + m.deaths_hazard[s] + m.deaths_age[s] +
-                           m.deaths_orphan[s];
+                           m.deaths_orphan[s] + m.deaths_starvation[s];
     assert(m.population[s] == live[s]);
     assert(m.births[s] - deaths == m.population[s]);
     int64_t by_caste = 0;
@@ -146,11 +191,18 @@ void check_invariants(const Engine& e) {
     for (const ColonyRecord& c : colonies) alive_colonies += c.alive && c.species == s;
     assert(m.colonies_alive[s] == alive_colonies);
     for (const auto* v : {&m.births, &m.kills, &m.deaths_combat, &m.deaths_hazard, &m.deaths_age,
-                          &m.deaths_orphan, &m.deliveries, &m.return_steps_sum})
+                          &m.deaths_orphan, &m.deaths_starvation, &m.deliveries,
+                          &m.return_steps_sum, &m.colonies_founded})
       assert((*v)[s] >= 0);
   }
   for (size_t c = 0; c < colonies.size(); ++c) {
     assert(colonies[c].population == live_colony[c]);
+    uint64_t by_caste = 0;
+    for (uint32_t n : e.colony_extra(static_cast<int>(c)).caste_population) by_caste += n;
+    assert(by_caste == colonies[c].population);
+    assert(colonies[c].alive || !colonies[c].starving);
+    assert(colonies[c].hill_radius >= e.config().colony.hill_radius &&
+           colonies[c].hill_radius <= e.config().colony.max_hill_radius());
     assert(colonies[c].stored_energy >= 0.0);
     assert(!colonies[c].alive || colonies[c].health > 0.0f);
   }
@@ -163,12 +215,24 @@ void test_invariants_hold_throughout_a_run() {
     e.initialize(world_map());
     check_invariants(e);
     int64_t fights = 0;
+    bool guarded = false, alarmed = false;
     for (int k = 0; k < 60; ++k) {
       e.step(50);
       check_invariants(e);
+      for (const Ant& a : e.ants()) {
+        guarded |= a.state == static_cast<uint8_t>(AntState::Guarding);
+        alarmed |= a.state == static_cast<uint8_t>(AntState::Alarmed);
+      }
     }
     for (int s = 0; s < 3; ++s) fights += e.metrics().deaths_combat[s];
     assert(e.metrics().births[0] > 0 && fights > 0);  // the run really exercises combat
+    if (cfg.colony.found_energy > 0.0f) {  // ... and founding, in the stress run
+      int64_t founded = 0;
+      for (int s = 0; s < 3; ++s) founded += e.metrics().colonies_founded[s];
+      assert(founded > 0 && e.colonies().size() == world_map().colonies.size() + founded);
+      assert(e.metrics().terrain_changes > 0);  // ... and worn paths
+      assert(guarded && alarmed);               // ... and the defense
+    }
   }
 }
 
@@ -307,9 +371,73 @@ void test_long_run_is_bounded() {
   assert(largest > 0 && e.tick() == 20000);
 }
 
+// Seasons, day and night, rain (spec 3.1), on a map without ants.
+void test_climate_cycles() {
+  Config cfg = base_config();
+  cfg.colony.initial_energy = 0.0f;
+  cfg.food.spawn_prob = 0.5f;
+  cfg.climate.year_length = 8000;
+  cfg.climate.season_food_swing = 1.0f;
+  cfg.climate.winter_wither = 0.001f;
+  cfg.climate.day_length = 400;
+  cfg.climate.night_activity = 0.25f;
+  Engine e(cfg);
+  e.initialize(world_map());
+  assert(e.season() == 0 && e.warmth() == 0.0f && e.food_abundance() == 1.0f);
+  e.step(100);  // noon
+  assert(std::abs(e.daylight() - 1.0f) < 1e-6f);
+  e.step(1);
+  assert(std::abs(e.activity() - 1.0f) < 1e-3f);
+  e.step(199);  // midnight
+  e.step(1);
+  assert(e.daylight() < 1e-3f && std::abs(e.activity() - 0.25f) < 1e-3f);
+  e.step(2000 - 301);
+  assert(e.season() == 1 && std::abs(e.food_abundance() - 2.0f) < 1e-6f);
+  const double summer = e.metrics().food_total_volume;
+  e.step(2000);
+  assert(e.season() == 2 && e.metrics().food_total_volume >= summer);  // nothing withers yet
+  const double autumn = e.metrics().food_total_volume;
+  e.step(2000);
+  assert(e.season() == 3 && std::abs(e.warmth() + 1.0f) < 1e-6f && e.food_abundance() < 1e-6f);
+  e.step(1900);
+  assert(e.metrics().food_total_volume < 0.3 * autumn);  // winter: little grows, stocks wither
+  for (int i = 0; i < e.grid().cells(); ++i)
+    assert((e.grid().food_volume[i] > 0.0f) == (e.grid().food_density[i] > 0.0f));
+}
+
+void test_rain_washes_trails_away() {
+  Config cfg = base_config();
+  cfg.colony.initial_energy = 0.0f;
+  cfg.pheromone.diffusion = 0.0f;
+  cfg.climate.rain_duration = 100;
+  cfg.climate.rain_activity = 0.5f;
+  cfg.climate.rain_washout = 0.05f;
+  Config wet = cfg;
+  wet.climate.rain_interval = 1;  // starts raining at once
+  Engine dry_run(cfg), wet_run(wet);
+  const int cell = 20 * 96 + 20;
+  for (Engine* e : {&dry_run, &wet_run}) {
+    e->initialize(world_map());
+    e->deposit(0, Channel::Food, cell, 1.0f);
+    e->step(40);
+  }
+  assert(!dry_run.raining() && dry_run.activity() == 1.0f);
+  assert(wet_run.raining() && wet_run.activity() == 0.5f);
+  const float dry = dry_run.grid().pher_at(0, static_cast<int>(Channel::Food), cell);
+  const float washed = wet_run.grid().pher_at(0, static_cast<int>(Channel::Food), cell);
+  assert(std::abs(washed / dry - std::pow(0.95f, 40.0f)) < 1e-3f);
+  // The hill's own beacon survives the rain.
+  const ColonyRecord& c = wet_run.colonies()[0];
+  assert(wet_run.grid().pher_at(0, 0, wet_run.grid().idx(c.x, c.y)) == P_MAX);
+  wet_run.reset();
+  assert(!wet_run.raining());
+}
+
 }  // namespace
 
 int main() {
+  test_climate_cycles();
+  test_rain_washes_trails_away();
   test_invariants_hold_throughout_a_run();
   test_same_seed_same_hash();
   test_castes_and_heatmaps_do_not_change_default_runs();

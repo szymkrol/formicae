@@ -89,9 +89,9 @@ interpreter. Activation is optional when using `uv run`.
 
 | Path                                                                                                                                   | Module                      | Owner           | Person   |
 | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | --------------- | -------- |
-| `engine/include/formicae/{types,config,rng,grid,engine}.hpp`, `engine/src/{engine,pheromones,grid,config}.cpp`                         | M1 Core engine              | P1              | Szymon   |
+| `engine/include/formicae/{types,config,rng,grid,engine}.hpp`, `engine/src/{engine,pheromones,climate,grid,config}.cpp`                 | M1 Core engine              | P1              | Szymon   |
 | `engine/include/formicae/{species,ant,ai}.hpp`, `engine/src/{ai,species}.cpp`                                                          | M2 AI                       | P2              | Kacper K |
-| `engine/include/formicae/{colony,combat}.hpp`, `engine/src/{colony,combat,food}.cpp`                                                   | M2 Combat, colonies, food   | P3              | Kacper   |
+| `engine/include/formicae/{colony,combat,founding,defense,steering}.hpp`, `engine/src/{colony,combat,food,founding,defense}.cpp`        | M2 Combat, colonies, food   | P3              | Kacper   |
 | `engine/bindings/`, `CMakeLists.txt`, `pyproject.toml`, `python/formicae_ui/config.py`, `python/formicae_mock.py`, `engine/src/io.cpp` | M0 Integration              | P4              | Jacek    |
 | `python/formicae_ui/mapgen/`, `python/formicae_ui/analytics/`                                                                          | M3 Map generator, analytics | P5              | Kuba     |
 | `python/formicae_ui/ui/`                                                                                                               | M4 UI                       | P6 (panels: P4) | Maks     |
@@ -110,7 +110,9 @@ Verification and stretch features:
 
 - **Determinism and invariants:** `Simulation.state_hash()` fingerprints the full state (same bytes as a snapshot). `engine/tests/invariant_checks.cpp` checks occupancy, pheromone range, metric accounting, food/energy bounds, same-seed hashes, reset/load hashes and a 20 000-tick memory-stability run on every `make cpp-test`.
 - **Heatmaps:** with `enable_heatmaps` (on in `configs/default.json`) the engine counts cell entries (`traffic()`) and hits (`combat_map()`); `T` shows them log-scaled.
-- **Castes:** `configs/default.json` defines STANDARD, EXPLORER, GATHERER and FIGHTER for each species with `caste_ratio` `[1, 0, 0, 0]`, which is bit-identical to a run without castes; `configs/scenario_castes.json` spawns all four. `metrics()["population_caste"]` is `[S, 4]`. `caste_ratio` (per species, up to 4 weights) is a config key added for this; spec 7.1 keeps the ratio per colony, and every colony takes its species' ratio.
+- **Castes:** `configs/default.json` defines STANDARD, EXPLORER, GATHERER and FIGHTER for each species with `caste_ratio` `[0.65, 0.15, 0.15, 0.05]`; a ratio of `[1, 0, 0, 0]` without adaptive weights is bit-identical to a run without castes. `configs/scenario_castes.json` spawns all four more evenly. `metrics()["population_caste"]` is `[S, 4]`. `caste_ratio` (per species, up to 4 weights) is a config key added for this; spec 7.1 keeps the ratio per colony, and every colony takes its species' ratio.
+- **Climate** (spec 3.1, `climate` section): seasons (food is plentiful in summer, withers in winter), day and night, and rain that washes trails out. The sidebar shows the season, the time of day and rain. Off unless configured; on in `configs/default.json` (a year is 16 000 ticks, a day 1000).
+- **Pantry, guards and alarm** (spec 7.10, 7.11): a hill stores energy in proportion to its size, some fighters patrol its edge, and attacks call defenders from nearby. `A` colors ants by state and shows guards (blue) and alarmed ants (yellow).
 - **Friendly swap:** `movement.friendly_swap` (default `false`) lets an ant with no free cell swap with a same-species ant heading straight at it.
 - **Measured performance** (`make bench`, this branch, one WSL2 machine): 10k ants / 512² about 150 ticks/s (target 300); 100k ants / 1024² about 19 ticks/s (target 30). Optimisation is P1's week-8 task.
 

@@ -8,7 +8,9 @@
 #include <utility>
 
 #include "formicae/combat.hpp"
+#include "formicae/defense.hpp"
 #include "formicae/engine.hpp"
+#include "formicae/founding.hpp"
 
 namespace formicae {
 
@@ -86,6 +88,7 @@ void finish_step(Engine &e, Ant &a, const ResolvedStats &st, int cell) {
         a.trail_age = 0;
     deposit_trail(e, a, st, cell);
     e.count_traffic(cell);
+    e.tread(cell);
 }
 
 // Jam avoidance (stretch, MovementParams::friendly_swap). Called only when the ant has no free
@@ -460,10 +463,18 @@ void ant_update(Engine &e, int slot) {
             return;
         }
     }
+    // A colony whose store cannot pay upkeep starves all of its ants (spec 7.5).
+    if (e.colonies()[a.colony].starving) {
+        a.health -= e.config().colony.starvation_loss * st.max_health;
+        if (a.health <= 0.0f) {
+            e.kill_ant(slot, DeathCause::Starvation);
+            return;
+        }
+    }
 
     Grid &g = e.grid();
     const int cell = g.idx(a.x, a.y);
-    a.move_acc = std::min(2.0f, a.move_acc + st.speed);
+    a.move_acc = std::min(2.0f, a.move_acc + st.speed * e.activity());
     if (g.hazard[cell] > 0.0f) {
         a.health -= g.hazard[cell];
         e.deposit(a.species, Channel::Danger, cell, e.config().pheromone.hazard_alarm);
@@ -471,6 +482,11 @@ void ant_update(Engine &e, int slot) {
             e.kill_ant(slot, DeathCause::Hazard);
             return;
         }
+    }
+    // Founders neither fight nor forage: they only travel to their site (spec 7.8).
+    if (a.state == static_cast<uint8_t>(AntState::Founding)) {
+        founder_update(e, slot);
+        return;
     }
 
     const Target target = find_target(e, slot);
@@ -502,6 +518,10 @@ void ant_update(Engine &e, int slot) {
     }
     if (a.state == static_cast<uint8_t>(AntState::Fighting))
         resume_foraging(a);
+    // Guards and ants called by an alarm do not forage (spec 7.11).
+    if (a.state != static_cast<uint8_t>(AntState::Returning) && a.carried_volume <= 0.0f &&
+        defender_update(e, slot))
+        return;
 
     if (a.state == static_cast<uint8_t>(AntState::Searching)) {
         if (on_friendly_hill(e, a, cell))
@@ -526,8 +546,11 @@ void ant_update(Engine &e, int slot) {
                on_friendly_hill(e, a, cell)) {
         e.metrics().deliveries[a.species] += 1;
         e.metrics().return_steps_sum[a.species] += a.trail_age;
-        e.colonies()[g.hill_at(cell)].stored_energy +=
-            static_cast<double>(a.carried_volume) * a.carried_density;
+        const int hill = g.hill_at(cell);
+        const double energy = static_cast<double>(a.carried_volume) * a.carried_density;
+        store_energy(e, hill, energy);
+        // The full load counts as income even when the pantry is full: that is no famine.
+        e.colony_extra(hill).recent_income += energy;  // feeds the caste feedback (spec 7.6)
         a.carried_volume = 0.0f;
         a.carried_density = 0.0f;
         a.state = static_cast<uint8_t>(AntState::Searching);

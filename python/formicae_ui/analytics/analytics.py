@@ -11,7 +11,7 @@ from formicae_ui.ui.renderer import SPECIES_COLORS
 
 INITIAL_CAPACITY = 1024
 COMBAT_WINDOW_TICKS = 100
-DEATH_CAUSES = ("combat", "hazard", "age", "orphan")
+DEATH_CAUSES = ("combat", "hazard", "age", "orphan", "starvation")
 _SHORT_NAMES = {"population": "pop"}
 _FOOD_LINE_COLOR = "#b08a10"
 
@@ -26,6 +26,10 @@ class Analytics:
     CSV columns: tick, per-species metric blocks from `METRIC_KEYS_PER_SPECIES` in order
     (e.g. `pop_s{i}`, `births_s{i}`, ..., `deliveries_s{i}`, `return_steps_sum_s{i}`),
     then `energy_c{j}`, then `food_total_energy`.
+
+    `n_colonies` is the number of colony slots: colonies founded during the run (spec 7.8) fill
+    the slots after the map's hills; a slot stays empty (NaN, blank in the CSV) until its colony
+    exists.
     """
 
     def __init__(self, n_species: int, n_colonies: int):
@@ -49,8 +53,10 @@ class Analytics:
         for key in METRIC_KEYS_PER_SPECIES:
             row[col : col + self.n_species] = np.asarray(metrics[key], dtype=np.float64)
             col += self.n_species
-        row[col : col + self.n_colonies] = np.asarray(colonies["stored_energy"], dtype=np.float64)
-        self._colony_species[:] = np.asarray(colonies["species"], dtype=np.intp)
+        k = min(len(colonies), self.n_colonies)
+        row[col : col + self.n_colonies] = np.nan
+        row[col : col + k] = np.asarray(colonies["stored_energy"][:k], dtype=np.float64)
+        self._colony_species[:k] = np.asarray(colonies["species"][:k], dtype=np.intp)
         row[-1] = float(metrics["food_total_energy"])
         self._n += 1
 
@@ -145,6 +151,8 @@ class Analytics:
                         transform=ax.transAxes, fontsize=8)
                 continue
             for k in range(values.shape[1]):
+                if np.isnan(values[:, k]).all():
+                    continue  # colony slot not founded yet
                 if color_species is None:
                     color, label = _FOOD_LINE_COLOR, None
                 else:
@@ -175,7 +183,10 @@ class Analytics:
 
 
 def _format(value: float):
-    """Write integral values without a trailing .0 so counters stay readable in the CSV."""
+    """Write integral values without a trailing .0 so counters stay readable in the CSV; NaN (an
+    empty colony slot) becomes a blank cell."""
+    if np.isnan(value):
+        return ""
     return int(value) if float(value).is_integer() else value
 
 

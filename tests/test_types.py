@@ -15,3 +15,5 @@ def test_ant_field_offsets():
     assert ANT_DTYPE.fields["food_x"][1] == 40
     assert ANT_DTYPE.fields["food_y"][1] == 42
     assert COLONY_DTYPE.fields["x"][1] == 20
+    assert COLONY_DTYPE.fields["starving"][1] == 26
+    assert COLONY_DTYPE.fields["hill_radius"][1] == 27

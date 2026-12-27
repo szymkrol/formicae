@@ -2,7 +2,7 @@
 //
 // File layout (native byte order, little-endian on all supported platforms):
 //   "ANTS" | u32 format version | config | initial map (for reset) | grid layers (incl. heatmap
-//   counters) | RNG state | tick, next ant id | ant slots + free list | colonies + extras | metrics
+//   counters) | RNG state | tick, next ant id, rain | ant slots + free list | colonies + extras | metrics
 // state_hash() hashes exactly the bytes after the header, so equal hashes mean equal snapshots.
 // Derived layers (move_cost, evap_mod, hazard, passable), the species table and the decay factor
 // planes are rebuilt from the saved config and terrain, so a loaded run continues bit-identically.
@@ -24,7 +24,7 @@ namespace formicae {
 namespace {
 
 constexpr char MAGIC[4] = {'A', 'N', 'T', 'S'};
-constexpr uint32_t FORMAT_VERSION = 3;
+constexpr uint32_t FORMAT_VERSION = 5;
 
 class Writer {
   public:
@@ -228,6 +228,10 @@ template <class Ar, class T> void fields_caste(Ar &ar, T &c) {
     ar(c.a_food_mul);
     ar(c.danger_k_add);
     ar(c.defend_while_carrying);
+    ar(c.war_weight);
+    ar(c.famine_weight);
+    ar(c.guard_share);
+    ar(c.alarm_response);
 }
 
 template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
@@ -286,6 +290,50 @@ template <class Ar, class T> void fields_config(Ar &ar, T &cfg) {
     ar(c.max_population);
     ar(c.spawn_cooldown);
     ar(c.loot_density);
+    ar(c.upkeep_rate);
+    ar(c.starvation_loss);
+    ar(c.upkeep_free_population);
+    ar(c.upkeep_reserve_ticks);
+    ar(c.caste_adapt_tau);
+    ar(c.war_ref);
+    ar(c.hill_growth_population);
+    ar(c.hill_growth_cost);
+    ar(c.hill_ring_health);
+    ar(c.found_energy);
+    ar(c.found_endowment);
+    ar(c.found_min_population);
+    ar(c.found_cooldown);
+    ar(c.found_min_distance);
+    ar(c.found_max_distance);
+    ar(c.found_enemy_distance);
+    ar(c.found_max_ticks);
+    ar(c.max_colonies);
+    ar(c.queen_income);
+    ar(c.queen_income_population);
+    ar(c.rebuild_min_population);
+    ar(c.rebuild_delay);
+    ar(c.rebuild_enemy_radius);
+    ar(c.pantry_per_cell);
+    ar(c.guard_radius);
+    ar(c.guard_spacing);
+    ar(c.alarm_radius);
+    ar(c.alarm_ticks);
+
+    auto &paths = cfg.paths;
+    ar(paths.path_wear);
+    ar(paths.path_overgrow);
+    ar(paths.path_wear_halflife);
+
+    auto &climate = cfg.climate;
+    ar(climate.year_length);
+    ar(climate.season_food_swing);
+    ar(climate.winter_wither);
+    ar(climate.day_length);
+    ar(climate.night_activity);
+    ar(climate.rain_interval);
+    ar(climate.rain_duration);
+    ar(climate.rain_activity);
+    ar(climate.rain_washout);
 }
 
 template <class Ar, class T> void fields_map(Ar &ar, T &map) {
@@ -306,9 +354,13 @@ template <class Ar, class T> void fields_metrics(Ar &ar, T &m) {
     ar(m.deaths_hazard);
     ar(m.deaths_age);
     ar(m.deaths_orphan);
+    ar(m.deaths_starvation);
     ar(m.colonies_alive);
     ar(m.deliveries);
     ar(m.return_steps_sum);
+    ar(m.colonies_founded);
+    ar(m.colonies_rebuilt);
+    ar(m.terrain_changes);
     ar(m.population_caste);
     ar(m.food_total_volume);
     ar(m.food_total_energy);
@@ -317,6 +369,15 @@ template <class Ar, class T> void fields_metrics(Ar &ar, T &m) {
 template <class Ar, class T> void fields_colony_extra(Ar &ar, T &x) {
     ar(x.spawn_cooldown);
     ar(x.caste_ratio);
+    ar(x.caste_population);
+    ar(x.recent_combat_losses);
+    ar(x.recent_income);
+    ar(x.recent_upkeep);
+    ar(x.found_cooldown);
+    ar(x.rebuild_timer);
+    ar(x.alarm_x);
+    ar(x.alarm_y);
+    ar(x.alarm_timer);
 }
 
 } // namespace
@@ -334,10 +395,13 @@ template <class Archive> void Engine::write_state(Archive &w) const {
     w(grid_.pher);
     w(grid_.traffic);
     w(grid_.combat);
+    w(grid_.wear);
+    w(grid_.natural_terrain);
     w(rng_.state());
     w(rng_.inc());
     w(tick_);
     w(next_ant_id_);
+    w(rain_left_);
     w(ants_);
     w(free_slots_);
     w(colonies_);
@@ -414,6 +478,8 @@ Engine Engine::load(const std::string &path) {
     r(e.grid_.pher);
     r(e.grid_.traffic);
     r(e.grid_.combat);
+    r(e.grid_.wear);
+    r(e.grid_.natural_terrain);
     for (const auto *layer :
          {&e.grid_.terrain, &e.initial_map_.terrain}) // terrain ids index the terrain table
         for (uint8_t t : *layer)
@@ -426,6 +492,9 @@ Engine Engine::load(const std::string &path) {
     const size_t heat_cells = e.cfg_.enable_heatmaps ? cells : 0;
     if (e.grid_.traffic.size() != heat_cells || e.grid_.combat.size() != heat_cells)
         r.fail("heatmap layers do not match enable_heatmaps");
+    const size_t wear_cells = e.cfg_.paths.path_wear > 0.0f ? cells : 0;
+    if (e.grid_.wear.size() != wear_cells || e.grid_.natural_terrain.size() != wear_cells)
+        r.fail("wear layers do not match paths.path_wear");
     if (e.initial_map_.width != W || e.initial_map_.height != H ||
         e.initial_map_.terrain.size() != cells || e.initial_map_.food_volume.size() != cells ||
         e.initial_map_.food_density.size() != cells)
@@ -437,6 +506,7 @@ Engine Engine::load(const std::string &path) {
     e.rng_.restore(rng_state, rng_inc);
     r(e.tick_);
     r(e.next_ant_id_);
+    r(e.rain_left_);
     r(e.ants_);
     r(e.free_slots_);
     r(e.colonies_);
@@ -451,13 +521,24 @@ Engine Engine::load(const std::string &path) {
         r.fail("more ant slots than max_ants_total");
     if (e.colony_extra_.size() != e.colonies_.size())
         r.fail("colony tables differ in size");
+    if (n_colonies > e.cfg_.colony.max_colonies)
+        r.fail("more colonies than colony.max_colonies");
     for (const auto &hill : e.initial_map_.colonies)
         if (hill.species < 0 || hill.species >= S || hill.x < 0 || hill.x >= W || hill.y < 0 ||
             hill.y >= H)
             r.fail("initial map has an invalid hill");
     for (const ColonyRecord &c : e.colonies_)
-        if (c.species >= S || c.x < 0 || c.x >= W || c.y < 0 || c.y >= H)
+        if (c.species >= S || c.x < 0 || c.x >= W || c.y < 0 || c.y >= H ||
+            c.hill_radius < e.cfg_.colony.hill_radius ||
+            c.hill_radius > e.cfg_.colony.max_hill_radius())
             r.fail("invalid colony record");
+    for (int i = 0; i < n_colonies; ++i) {
+        uint64_t by_caste = 0;
+        for (uint32_t count : e.colony_extra_[i].caste_population)
+            by_caste += count;
+        if (by_caste != e.colonies_[i].population)
+            r.fail("colony caste populations do not add up");
+    }
     for (const Ant &a : e.ants_)
         if (is_alive(a) && (a.species >= S || a.colony >= n_colonies || a.x < 0 || a.x >= W ||
                             a.y < 0 || a.y >= H ||
@@ -477,13 +558,17 @@ Engine Engine::load(const std::string &path) {
     for (const auto *v :
          {&e.metrics_.population, &e.metrics_.births, &e.metrics_.kills, &e.metrics_.deaths_combat,
           &e.metrics_.deaths_hazard, &e.metrics_.deaths_age, &e.metrics_.deaths_orphan,
-          &e.metrics_.colonies_alive, &e.metrics_.deliveries, &e.metrics_.return_steps_sum})
+          &e.metrics_.deaths_starvation, &e.metrics_.colonies_alive, &e.metrics_.deliveries,
+          &e.metrics_.return_steps_sum, &e.metrics_.colonies_founded,
+          &e.metrics_.colonies_rebuilt})
         if (v->size() != static_cast<size_t>(S))
             r.fail("metrics do not match the species count");
     if (e.metrics_.population_caste.size() != static_cast<size_t>(S) * MAX_CASTES)
         r.fail("caste metrics do not match the species count");
 
     e.ants_.reserve(static_cast<size_t>(e.cfg_.max_ants_total));
+    e.colonies_.reserve(static_cast<size_t>(e.cfg_.colony.max_colonies));
+    e.colony_extra_.reserve(static_cast<size_t>(e.cfg_.colony.max_colonies));
     e.build_derived_layers();
     e.diffusion_buffer_.resize(cells);
     e.rebuild_decay_factors();

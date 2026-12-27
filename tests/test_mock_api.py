@@ -57,6 +57,17 @@ def test_views_are_read_only_with_expected_dtypes(sim):
         sim.terrain()[0, 0] = 1
 
 
+def test_hill_ids_match_the_colony_footprints(sim):
+    hills = sim.hill_ids()
+    assert hills.shape == (64, 64) and hills.dtype == np.int16
+    assert not hills.flags.writeable
+    for index, colony in enumerate(sim.colonies()):
+        x, y, r = int(colony["x"]), int(colony["y"]), int(colony["hill_radius"])
+        assert r == CONFIG["colony"]["hill_radius"]
+        assert hills[y, x] == index
+        assert np.all(hills[max(y - r, 0) : y + r + 1, max(x - r, 0) : x + r + 1] == index)
+
+
 def test_wrong_dtype_is_rejected(sim):
     bad = generate_map(1, 64, 64, 3, [0, 1, 2])
     bad["terrain"] = bad["terrain"].astype(np.int64)
@@ -67,8 +78,9 @@ def test_wrong_dtype_is_rejected(sim):
 def test_metrics_keys(sim):
     m = sim.metrics()
     for key in ("tick", "population", "births", "kills", "deaths_combat", "deaths_hazard",
-                "deaths_age", "deaths_orphan", "colonies_alive", "deliveries",
-                "return_steps_sum", "food_total_volume", "food_total_energy"):
+                "deaths_age", "deaths_orphan", "deaths_starvation", "colonies_alive", "deliveries",
+                "return_steps_sum", "food_total_volume", "food_total_energy", "season", "daylight",
+                "raining"):
         assert key in m
 
 
@@ -198,6 +210,82 @@ def test_heatmaps(sim):
         off.traffic()
     with pytest.raises(RuntimeError):
         off.combat_map()
+
+
+def test_real_engine_grows_hills_and_reports_new_colony_fields():
+    formicae = pytest.importorskip("formicae")
+    cfg = copy.deepcopy(CONFIG)
+    colony = cfg["colony"]
+    colony.update(initial_energy=5000, hill_radius=1, hill_growth_population=[5, 10],
+                  hill_growth_cost=50, hill_ring_health=250, upkeep_rate=0.0001)
+    sim = formicae.Simulation(cfg)
+    map_data = generate_map(42, 64, 64, 3, [0, 0, 0])  # allies only: every colony survives
+    sim.initialize(map_data)
+    sim.step(200)
+    colonies = np.array(sim.colonies())
+    assert np.all(colonies["hill_radius"] == 3)
+    assert np.all(colonies["max_health"] == colony["max_health"] + 2 * 250)
+    hills = np.array(sim.hill_ids())
+    for index, c in enumerate(colonies):
+        assert np.count_nonzero(hills == index) > 9  # grew past the 3x3 start
+        info = sim.cell_info(int(c["x"]), int(c["y"]))["colony"]
+        assert info["hill_radius"] == 3 and info["starving"] in (False, True)
+        assert len(info["caste_weights"]) == len(cfg["species"][int(c["species"])]["castes"])
+
+
+def test_real_engine_founds_colonies_and_analytics_follow():
+    formicae = pytest.importorskip("formicae")
+    from formicae_ui.analytics import Analytics
+    from formicae_ui.config import colony_slots
+    from formicae_ui.types import AntState
+    from formicae_ui.ui.renderer import ant_colors
+
+    cfg = copy.deepcopy(CONFIG)
+    cfg["colony"].update(initial_energy=4000, found_energy=1000, found_endowment=500,
+                         found_min_population=10, found_cooldown=100, found_min_distance=15,
+                         found_max_distance=30, found_enemy_distance=10, found_max_ticks=600,
+                         max_colonies=6)
+    sim = formicae.Simulation(cfg)
+    map_data = generate_map(42, 96, 96, 3, [0, 0, 0])  # allies only: no raids on founders
+    sim.initialize(map_data)
+    analytics = Analytics(len(cfg["species"]), colony_slots(cfg["colony"], 3))
+    seen_founder = False
+    for _ in range(60):
+        sim.step(25)
+        ants = sim.ants()
+        seen_founder |= bool(np.any(ants["state"] == AntState.FOUNDING))
+        assert ant_colors(ants[ants["state"] != AntState.DEAD], True).shape[1] == 3
+        analytics.record(sim.metrics(), sim.colonies())
+    colonies = np.array(sim.colonies())
+    founded = int(sim.metrics()["colonies_founded"].sum())
+    assert seen_founder and founded > 0 and len(colonies) == 3 + founded <= 6
+    hills = np.array(sim.hill_ids())
+    for index in range(3, len(colonies)):
+        if colonies[index]["alive"]:
+            assert hills[colonies[index]["y"], colonies[index]["x"]] == index
+    assert not np.isnan(analytics.series("energy")[-1, : len(colonies)]).any()
+
+
+def test_real_engine_reports_the_climate_and_the_pantry():
+    formicae = pytest.importorskip("formicae")
+    cfg = copy.deepcopy(CONFIG)
+    cfg["climate"].update(year_length=80, day_length=40, rain_interval=1, rain_duration=10)
+    sim = formicae.Simulation(cfg)
+    map_data = generate_map(42, 64, 64, 3, [0, 1, 2])
+    sim.initialize(map_data)
+    start = sim.metrics()
+    assert start["season"] == 0 and start["daylight"] == 0.5 and start["raining"] is False
+    seasons, rained = set(), False
+    for _ in range(80):
+        sim.step(1)
+        m = sim.metrics()
+        seasons.add(m["season"])
+        rained |= m["raining"]
+    assert seasons == {0, 1, 2, 3} and rained
+    x, y, _ = (int(v) for v in map_data["colonies"][0])
+    radius = cfg["colony"]["hill_radius"]
+    expected = cfg["colony"]["pantry_per_cell"] * (2 * radius + 1) ** 2
+    assert sim.cell_info(x, y)["colony"]["pantry_capacity"] == expected
 
 
 def test_population_per_caste(sim):

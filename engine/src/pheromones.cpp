@@ -32,13 +32,15 @@ void Engine::pheromone_update() {
     }
     // Baseline decay: p *= (1 - rho_c * decay_scale * evap_mod[cell]); values below cutoff become
     // 0.
+    // Rain washes a further share of every trail away (spec 3.1).
+    const float wash = raining() ? 1.0f - cfg_.climate.rain_washout : 1.0f;
     for (int s = 0; s < S; ++s) {
         for (int c = 0; c < NUM_CHANNELS; ++c) {
             float *p = grid_.plane(s, c);
             const float *f = decay_factors_[c].data();
 
             for (int i = 0; i < n; ++i) {
-                p[i] *= f[i];
+                p[i] *= f[i] * wash;
                 if (p[i] < pp.cutoff)
                     p[i] = 0.0f;
             }

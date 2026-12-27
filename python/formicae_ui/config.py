@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from formicae_ui.types import MAX_CASTES, S_MAX
+from formicae_ui.types import MAX_CASTES, MAX_COLONIES, MAX_HILL_RADIUS, S_MAX
 
 SECTIONS = {
     "world",
@@ -18,6 +18,8 @@ SECTIONS = {
     "terrain",
     "species",
     "colony",
+    "paths",
+    "climate",
     "hostility",
     "render",
     "analytics",
@@ -62,6 +64,46 @@ SECTION_KEYS = {
         "max_population",
         "spawn_cooldown",
         "loot_density",
+        "upkeep_rate",
+        "starvation_loss",
+        "upkeep_free_population",
+        "upkeep_reserve_ticks",
+        "caste_adapt_tau",
+        "war_ref",
+        "hill_growth_population",
+        "hill_growth_cost",
+        "hill_ring_health",
+        "found_energy",
+        "found_endowment",
+        "found_min_population",
+        "found_cooldown",
+        "found_min_distance",
+        "found_max_distance",
+        "found_enemy_distance",
+        "found_max_ticks",
+        "max_colonies",
+        "queen_income",
+        "queen_income_population",
+        "rebuild_min_population",
+        "rebuild_delay",
+        "rebuild_enemy_radius",
+        "pantry_per_cell",
+        "guard_radius",
+        "guard_spacing",
+        "alarm_radius",
+        "alarm_ticks",
+    },
+    "paths": {"path_wear", "path_overgrow", "path_wear_halflife"},
+    "climate": {
+        "year_length",
+        "season_food_swing",
+        "winter_wither",
+        "day_length",
+        "night_activity",
+        "rain_interval",
+        "rain_duration",
+        "rain_activity",
+        "rain_washout",
     },
     "seeds": {"sim_seed"},
     "render": {"window", "sidebar_width", "target_fps"},
@@ -122,6 +164,10 @@ CASTE_KEYS = {
     "a_food_mul",
     "danger_k_add",
     "defend_while_carrying",
+    "war_weight",
+    "famine_weight",
+    "guard_share",
+    "alarm_response",
 }
 # Terrain ids of spec section 2: the engine indexes the terrain table by id, so order matters.
 TERRAIN_NAMES = ("GRASS", "SAND", "MUD", "PATH", "ROCK", "WATER", "THORNS")
@@ -172,6 +218,10 @@ CASTE_RANGES = {
     "a_home_mul": (0, None, False),
     "a_food_mul": (0, None, False),
     "danger_k_add": (None, None, False),
+    "war_weight": (0, None, False),
+    "famine_weight": (0, None, False),
+    "guard_share": (0, 1, False),
+    "alarm_response": (0, 1, False),
 }
 
 
@@ -328,6 +378,65 @@ def validate_config(cfg: Any) -> list[str]:
                 high,
                 low_inclusive=key == "initial_energy",
             )
+        for key in ("upkeep_rate", "starvation_loss"):
+            _check_number_range(colony, key, f"colony.{key}", problems, 0, 1)
+        _check_int_range(
+            colony, "upkeep_free_population", "colony.upkeep_free_population", problems, 0,
+            2**32 - 1,
+        )
+        _check_number_range(
+            colony, "upkeep_reserve_ticks", "colony.upkeep_reserve_ticks", problems, 0, None
+        )
+        _check_number_range(colony, "caste_adapt_tau", "colony.caste_adapt_tau", problems, 1, None)
+        _check_number_range(
+            colony, "war_ref", "colony.war_ref", problems, 0, None, low_inclusive=False
+        )
+        for key in ("hill_growth_cost", "hill_ring_health"):
+            _check_number_range(colony, key, f"colony.{key}", problems, 0, None)
+        _check_hill_growth(colony, problems)
+        _check_founding(colony, problems)
+        for key in ("queen_income", "pantry_per_cell"):
+            _check_number_range(colony, key, f"colony.{key}", problems, 0, None)
+        for key, low, high in (
+            ("queen_income_population", 0, 2**32 - 1),
+            ("rebuild_min_population", 0, 2**32 - 1),
+            ("rebuild_delay", 0, 1_000_000),
+            ("rebuild_enemy_radius", 0, 4096),
+            ("guard_radius", 1, 64),
+            ("guard_spacing", 1, 1000),
+            ("alarm_radius", 0, 4096),
+            ("alarm_ticks", 1, 1_000_000),
+        ):
+            _check_int_range(colony, key, f"colony.{key}", problems, low, high)
+
+    paths = cfg.get("paths")
+    if isinstance(paths, dict):
+        for key in ("path_wear", "path_overgrow"):
+            _check_number_range(paths, key, f"paths.{key}", problems, 0, None)
+        _check_number_range(
+            paths, "path_wear_halflife", "paths.path_wear_halflife", problems, 0, None,
+            low_inclusive=False,
+        )
+        wear, overgrow = paths.get("path_wear", 0), paths.get("path_overgrow", 30)
+        if (
+            _is_finite_number(wear) and _is_finite_number(overgrow)
+            and wear > 0 and overgrow >= wear
+        ):
+            problems.append("paths.path_overgrow must be < paths.path_wear")
+
+    climate = cfg.get("climate")
+    if isinstance(climate, dict):
+        for key, low, high in (
+            ("year_length", 0, 100_000_000),
+            ("day_length", 0, 100_000_000),
+            ("rain_interval", 0, 100_000_000),
+            ("rain_duration", 1, 1_000_000),
+        ):
+            _check_int_range(climate, key, f"climate.{key}", problems, low, high)
+        for key in (
+            "season_food_swing", "winter_wither", "night_activity", "rain_activity", "rain_washout",
+        ):
+            _check_number_range(climate, key, f"climate.{key}", problems, 0, 1)
 
     seeds = cfg.get("seeds")
     if isinstance(seeds, dict):
@@ -475,6 +584,67 @@ def validate_config(cfg: Any) -> list[str]:
                         problems.append(f"hostility[{row_index}][{col_index}] must be 0 or 1")
 
     return problems
+
+
+def _check_hill_growth(colony: dict, problems: list[str]) -> None:
+    """Population thresholds of the extra hill rings (spec 7.7): ints >= 1, non-decreasing, and
+    the fully grown radius within MAX_HILL_RADIUS."""
+    if "hill_growth_population" not in colony:
+        return
+    steps = colony["hill_growth_population"]
+    if not isinstance(steps, list):
+        problems.append("colony.hill_growth_population must be an array")
+        return
+    for index, value in enumerate(steps):
+        path = f"colony.hill_growth_population[{index}]"
+        if not _is_int(value) or not 1 <= value <= 2**32 - 1:
+            problems.append(f"{path} must be an integer in 1..{2**32 - 1}")
+        elif index > 0 and _is_int(steps[index - 1]) and value < steps[index - 1]:
+            problems.append(f"{path} must not be smaller than the previous entry")
+    if _is_int(colony.get("hill_radius", 2)) and max_hill_radius(colony) > MAX_HILL_RADIUS:
+        problems.append(
+            "colony.hill_radius plus the number of hill_growth_population entries must be "
+            f"<= {MAX_HILL_RADIUS}"
+        )
+
+
+def _check_founding(colony: dict, problems: list[str]) -> None:
+    """Colony founding keys (spec 7.8)."""
+    _check_number_range(colony, "found_energy", "colony.found_energy", problems, 0, None)
+    _check_number_range(
+        colony, "found_endowment", "colony.found_endowment", problems, 0, None,
+        low_inclusive=False,
+    )
+    for key, low, high in (
+        ("found_min_population", 0, 2**32 - 1),
+        ("found_cooldown", 0, 1_000_000),
+        ("found_min_distance", 1, 4096),
+        ("found_max_distance", 1, 4096),
+        ("found_enemy_distance", 0, 4096),
+        ("found_max_ticks", 1, 65535),
+        ("max_colonies", 1, MAX_COLONIES),
+    ):
+        _check_int_range(colony, key, f"colony.{key}", problems, low, high)
+    _check_order(colony, "found_min_distance", "found_max_distance", "colony", problems)
+    energy, endowment = colony.get("found_energy", 0), colony.get("found_endowment", 1000)
+    if (
+        _is_finite_number(energy) and _is_finite_number(endowment)
+        and energy > 0 and endowment > energy
+    ):
+        problems.append("colony.found_endowment must be <= colony.found_energy")
+
+
+def colony_slots(colony: dict, n_map_hills: int) -> int:
+    """Upper bound on the number of colonies in a run: the map's hills, or colony.max_colonies
+    when founding is enabled (spec 7.8). Sizes per-colony analytics columns."""
+    if colony.get("found_energy", 0) > 0:
+        return max(n_map_hills, int(colony.get("max_colonies", 32)))
+    return n_map_hills
+
+
+def max_hill_radius(colony: dict) -> int:
+    """Footprint half-size of a fully grown hill (spec 7.7); sizes map-generator spacing."""
+    return int(colony.get("hill_radius", 2)) + len(colony.get("hill_growth_population", []))
 
 
 def _check_caste_ratio(species: dict, path: str, n_castes: int, problems: list[str]) -> None:

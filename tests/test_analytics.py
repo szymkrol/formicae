@@ -60,7 +60,7 @@ def test_combat_deaths_per_100_ticks():
     rate = a.combat_deaths_per_window()
     assert rate[-1, 0] == pytest.approx(10.0)
     rates = a.casualty_rates()
-    assert set(rates) == {"combat", "hazard", "age", "orphan"}
+    assert set(rates) == {"combat", "hazard", "age", "orphan", "starvation"}
     assert rates["combat"][-1, 0] == pytest.approx(0.1)
     assert rates["combat"][0, 0] == 0.0
 
@@ -100,3 +100,17 @@ def test_records_mock_engine_metrics():
         a.record(sim.metrics(), sim.colonies())
     assert len(a) == 5
     assert list(a.ticks()) == [10, 20, 30, 40, 50]
+
+
+def test_colony_slots_fill_as_colonies_are_founded(tmp_path):
+    a = Analytics(n_species=1, n_colonies=3)
+    a.record(_metrics(10, 1), _colonies(1, energy=5.0))
+    a.record(_metrics(20, 1), _colonies(2, energy=7.0))
+    energy = a.series("energy")
+    assert energy[0, 0] == 5.0 and np.isnan(energy[0, 1:]).all()
+    assert energy[1, 1] == 7.0 and np.isnan(energy[1, 2])
+    path = tmp_path / "slots.csv"
+    a.export_csv(path)
+    first = path.read_text().splitlines()[1].split(",")
+    energy_cols = a.columns().index("energy_c0")
+    assert first[energy_cols : energy_cols + 3] == ["5", "", ""]

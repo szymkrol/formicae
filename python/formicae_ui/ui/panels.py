@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from formicae_ui.types import AntState, Channel, Terrain
+from formicae_ui.types import AntState, Channel, Season, Terrain
 
 # Runtime-tunable parameters: (min, max, default) as in spec section 9.3, set_param. The diffusion
 # default follows spec sections 4 and 11 and the engine (0.03); the 9.3 table still says 0.05.
@@ -36,9 +36,22 @@ PANEL_BG = (32, 32, 38)
 PANEL_BORDER = (90, 90, 100)
 TRACK_COLOR = (70, 70, 80)
 FILL_COLOR = (110, 150, 210)
+STARVING_COLOR = (235, 110, 90)  # colony store cannot pay upkeep (spec 7.5)
 LINE_HEIGHT = 16
 TERRAIN_NAMES = {t.value: t.name for t in Terrain}
 STATE_NAMES = {s.value: s.name for s in AntState}
+
+
+def climate_label(metrics: dict, config: dict) -> str:
+    """'summer, night, rain': the parts of the climate (spec 3.1) the config turns on, else ''."""
+    parts = []
+    if metrics["season"] >= 0:
+        parts.append(Season(metrics["season"]).name.lower())
+    if config.get("climate", {}).get("day_length", 0) > 0:
+        parts.append("day" if metrics["daylight"] >= 0.5 else "night")
+    if metrics["raining"]:
+        parts.append("rain")
+    return ", ".join(parts)
 
 
 @dataclass
@@ -154,7 +167,19 @@ class InspectorPanel:
                 Row([(16, f"hp {float(colony['health']):.0f}/{float(colony['max_health']):.0f}"
                           f"  pop {colony['population']}")])
             )
-            rows.append(Row([(16, f"energy {float(colony['stored_energy']):.0f}")]))
+            energy = f"energy {float(colony['stored_energy']):.0f}"
+            capacity = float(colony.get("pantry_capacity", 0.0))
+            if capacity > 0:
+                energy += f"/{capacity:.0f}"
+            if colony.get("starving"):
+                rows.append(Row([(16, f"{energy}  starving")], color=STARVING_COLOR))
+            else:
+                rows.append(Row([(16, energy)]))
+            weights = colony.get("caste_weights") or []
+            total = float(sum(weights))
+            if len(weights) > 1 and total > 0:
+                mix = "/".join(f"{100 * w / total:.0f}" for w in weights)
+                rows.append(Row([(16, f"spawn mix {mix} %")]))
         return rows
 
     def draw(self, surface) -> None:

@@ -47,11 +47,9 @@ void Engine::set_terrain(int x, int y, Terrain t) {
     const TerrainDef &def = cfg_.terrain[static_cast<int>(t)];
     if (!def.passable && grid_.occupancy[i] != NO_ANT)
         throw std::invalid_argument("set_terrain: cell is occupied");
-    grid_.terrain[i] = static_cast<uint8_t>(t);
-    grid_.move_cost[i] = def.move_cost;
-    grid_.evap_mod[i] = def.evap_mod;
-    grid_.hazard[i] = def.hazard_damage;
-    grid_.passable[i] = def.passable ? 1 : 0;
+    apply_terrain(i, t);
+    if (!grid_.natural_terrain.empty())
+        grid_.natural_terrain[i] = static_cast<uint8_t>(t); // a painted cell does not grow back
 }
 
 void Engine::set_param(const std::string &name, double value) {
@@ -91,7 +89,7 @@ void Engine::spawn_food_step() {
     if (tick_ == 0 || fp.spawn_interval <= 0 ||
         tick_ % static_cast<uint64_t>(fp.spawn_interval) != 0)
         return;
-    if (rng_.next_float() >= fp.spawn_prob)
+    if (rng_.next_float() >= fp.spawn_prob * food_abundance()) // seasons: spec 3.1
         return;
 
     int food_cells = 0;

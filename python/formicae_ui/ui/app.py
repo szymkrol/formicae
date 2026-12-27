@@ -5,9 +5,10 @@ import time
 from pathlib import Path
 
 from formicae_ui.analytics import Analytics
+from formicae_ui.config import colony_slots
 from formicae_ui.types import Channel
 from formicae_ui.ui.camera import Camera
-from formicae_ui.ui.panels import ControlPanel, InspectorPanel
+from formicae_ui.ui.panels import STARVING_COLOR, ControlPanel, InspectorPanel, climate_label
 from formicae_ui.ui.renderer import (
     SPECIES_CASTE_COLORS,
     SPECIES_COLORS,
@@ -75,8 +76,10 @@ class App:
             [c.get("name", f"caste {k}") for k, c in enumerate(s.get("castes", []))] or ["STANDARD"]
             for s in config["species"]
         ]
-        self.analytics = Analytics(n_species=self.n_species, n_colonies=len(map_data["colonies"]))
+        slots = colony_slots(config.get("colony", {}), len(map_data["colonies"]))
+        self.analytics = Analytics(n_species=self.n_species, n_colonies=slots)
         self._last_recorded_tick = -1
+        self._terrain_changes = 0  # engine counter seen at the last terrain redraw
         self.show_analytics = False
         self._analytics_surface = None
         self._analytics_drawn_at = float("-inf")
@@ -107,8 +110,7 @@ class App:
         map_h, map_w = self.map_data["terrain"].shape
         fit = min(camera.viewport_w / map_w, camera.viewport_h / map_h)
         camera.zoom = max(camera.min_zoom, fit)
-        hill_radius = int(self.config.get("colony", {}).get("hill_radius", 2))
-        renderer = Renderer(screen, camera, hill_radius=hill_radius)
+        renderer = Renderer(screen, camera)
         self._renderer = renderer
         font = pygame.font.Font(None, 22)
         font_small = pygame.font.Font(None, 18)
@@ -169,6 +171,7 @@ class App:
             ("Status", True),
             (f"tick {self.sim.tick}   {speed}", False),
             (f"fps {clock.get_fps():.0f}   tps {self.time.actual_tps:.0f}   {mode}", False),
+            (climate_label(self.sim.metrics(), self.config) or None, True),
             (self._current_status(), True),  # small font: file names are long
             ("", False),
             ("Overlay   (P, 1/2/3, [ ], T)", True),
@@ -253,7 +256,8 @@ class App:
                 pygame.draw.rect(screen, _health_color(fraction), filled)
                 text = f"E {float(c['stored_energy']):.0f}  pop {int(c['population'])}"
                 text_x = bar_x + COLONY_BAR_WIDTH + 6
-                screen.blit(font_small.render(text, True, TEXT_COLOR), (text_x, y))
+                text_color = STARVING_COLOR if c["starving"] else TEXT_COLOR
+                screen.blit(font_small.render(text, True, text_color), (text_x, y))
             y += 16
         if len(colonies) > len(shown):
             more = f"+{len(colonies) - len(shown)} more (inspect a hill)"
@@ -359,6 +363,15 @@ class App:
                 batch = min(n - done, max(k * 2, 1))
 
         self.time.record_ticks(done)
+        if done > 0:
+            self._refresh_terrain_cache()
+
+    def _refresh_terrain_cache(self) -> None:
+        """Worn paths change terrain in place (spec 2.1): redraw it when the engine reports it."""
+        changes = int(self.sim.metrics()["terrain_changes"])
+        if changes != self._terrain_changes and self._renderer is not None:
+            self._renderer.invalidate_caches()
+        self._terrain_changes = changes
 
     def _cycle_species(self, delta: int) -> None:
         if self.n_species <= 0:
@@ -369,6 +382,7 @@ class App:
         self.sim.reset()
         self.time.reset_stats()
         self._last_recorded_tick = -1
+        self._terrain_changes = 0
         self.analytics.clear()
         self._analytics_surface = None
         if self._renderer is not None:

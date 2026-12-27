@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from formicae_ui.config import load_config
+from formicae_ui.config import load_config, max_hill_radius
 from formicae_ui.mapgen import MapGenParams, generate_map
 
 
@@ -36,7 +36,8 @@ def main(argv: list[str] | None = None) -> int:
         height=world.get("height", 512),
         n_colonies=world.get("n_colonies", 3),
         species_ids=species_ids,
-        params=MapGenParams(),
+        # Space and flatten hills for their fully grown footprint (spec 7.7, 8.1).
+        params=MapGenParams(hill_radius=max_hill_radius(cfg.get("colony", {}))),
     )
     sim = formicae.Simulation(cfg)
     sim.initialize(map_data)

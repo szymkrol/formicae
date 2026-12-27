@@ -48,7 +48,56 @@
     "initial_energy": 600,
     "max_population": 30000,
     "spawn_cooldown": 2,
-    "loot_density": 25
+    "loot_density": 25,
+    "upkeep_rate": 0.0004,
+    "starvation_loss": 0.005,
+    "upkeep_free_population": 60,
+    "upkeep_reserve_ticks": 100,
+    "caste_adapt_tau": 500,
+    "war_ref": 10,
+    "hill_growth_population": [
+      150,
+      400,
+      800,
+      1500
+    ],
+    "hill_growth_cost": 400,
+    "hill_ring_health": 300,
+    "found_energy": 8000,
+    "found_endowment": 2000,
+    "found_min_population": 300,
+    "found_cooldown": 3000,
+    "found_min_distance": 50,
+    "found_max_distance": 140,
+    "found_enemy_distance": 70,
+    "found_max_ticks": 2000,
+    "max_colonies": 32,
+    "queen_income": 0.1,
+    "queen_income_population": 20,
+    "rebuild_min_population": 10,
+    "rebuild_delay": 50,
+    "rebuild_enemy_radius": 10,
+    "pantry_per_cell": 200,
+    "guard_radius": 2,
+    "guard_spacing": 4,
+    "alarm_radius": 40,
+    "alarm_ticks": 60
+  },
+  "climate": {
+    "year_length": 16000,
+    "season_food_swing": 0.8,
+    "winter_wither": 0.0004,
+    "day_length": 1000,
+    "night_activity": 0.5,
+    "rain_interval": 2500,
+    "rain_duration": 250,
+    "rain_activity": 0.6,
+    "rain_washout": 0.01
+  },
+  "paths": {
+    "path_wear": 1000,
+    "path_overgrow": 250,
+    "path_wear_halflife": 3000
   },
   "terrain": [
     {
@@ -146,7 +195,8 @@
           "carry_mul": 1.5,
           "speed_mul": 0.9,
           "damage_mul": 0.5,
-          "defend_while_carrying": false
+          "defend_while_carrying": false,
+          "famine_weight": 0.5
         },
         {
           "name": "FIGHTER",
@@ -154,14 +204,17 @@
           "damage_mul": 1.5,
           "max_health_mul": 1.5,
           "danger_k_add": -1.0,
-          "cost_mul": 1.5
+          "cost_mul": 1.5,
+          "war_weight": 1.0,
+          "guard_share": 0.5,
+          "alarm_response": 1.0
         }
       ],
       "caste_ratio": [
-        1,
-        0,
-        0,
-        0
+        0.65,
+        0.15,
+        0.15,
+        0.05
       ],
       "p_fid": 0.95,
       "goal_beta": 2.0,
@@ -219,7 +272,8 @@
           "carry_mul": 1.5,
           "speed_mul": 0.9,
           "damage_mul": 0.5,
-          "defend_while_carrying": false
+          "defend_while_carrying": false,
+          "famine_weight": 0.5
         },
         {
           "name": "FIGHTER",
@@ -227,14 +281,17 @@
           "damage_mul": 1.5,
           "max_health_mul": 1.5,
           "danger_k_add": -1.0,
-          "cost_mul": 1.5
+          "cost_mul": 1.5,
+          "war_weight": 1.0,
+          "guard_share": 0.5,
+          "alarm_response": 1.0
         }
       ],
       "caste_ratio": [
-        1,
-        0,
-        0,
-        0
+        0.65,
+        0.15,
+        0.15,
+        0.05
       ],
       "p_fid": 0.95,
       "goal_beta": 2.0,
@@ -292,7 +349,8 @@
           "carry_mul": 1.5,
           "speed_mul": 0.9,
           "damage_mul": 0.5,
-          "defend_while_carrying": false
+          "defend_while_carrying": false,
+          "famine_weight": 0.5
         },
         {
           "name": "FIGHTER",
@@ -300,14 +358,17 @@
           "damage_mul": 1.5,
           "max_health_mul": 1.5,
           "danger_k_add": -1.0,
-          "cost_mul": 1.5
+          "cost_mul": 1.5,
+          "war_weight": 1.0,
+          "guard_share": 0.5,
+          "alarm_response": 1.0
         }
       ],
       "caste_ratio": [
-        1,
-        0,
-        0,
-        0
+        0.65,
+        0.15,
+        0.15,
+        0.05
       ],
       "p_fid": 0.95,
       "goal_beta": 2.0,

@@ -11,6 +11,8 @@ import numpy as np
 S_MAX = 8
 NUM_CHANNELS = 3
 MAX_CASTES = 4
+MAX_HILL_RADIUS = 64  # largest footprint half-size including growth (spec 7.7)
+MAX_COLONIES = 4096  # cap of colony.max_colonies (spec 7.8)
 
 
 class Terrain(IntEnum):
@@ -29,11 +31,23 @@ class Channel(IntEnum):
     DANGER = 2
 
 
+class Season(IntEnum):
+    """metrics()["season"]; -1 when the config has no seasons (spec 3.1)."""
+
+    SPRING = 0
+    SUMMER = 1
+    AUTUMN = 2
+    WINTER = 3
+
+
 class AntState(IntEnum):
     SEARCHING = 0
     RETURNING = 1
     FIGHTING = 2
     FLEEING = 3
+    FOUNDING = 4
+    GUARDING = 5
+    ALARMED = 6
     DEAD = 255
 
 
@@ -56,14 +70,16 @@ ANT_DTYPE = np.dtype(
 COLONY_DTYPE = np.dtype(
     {
         "names": ["stored_energy", "health", "max_health", "population", "x", "y", "species",
-                  "alive", "pad"],
-        "formats": ["<f8", "<f4", "<f4", "<u4", "<i2", "<i2", "u1", "u1", ("u1", (6,))],
-        "offsets": [0, 8, 12, 16, 20, 22, 24, 25, 26],
+                  "alive", "starving", "hill_radius", "pad"],
+        "formats": ["<f8", "<f4", "<f4", "<u4", "<i2", "<i2", "u1", "u1", "u1", "u1",
+                    ("u1", (4,))],
+        "offsets": [0, 8, 12, 16, 20, 22, 24, 25, 26, 27, 28],
         "itemsize": 32,
     }
 )
 
 METRIC_KEYS_PER_SPECIES = (
     "population", "births", "kills", "deaths_combat", "deaths_hazard", "deaths_age",
-    "deaths_orphan", "colonies_alive", "deliveries", "return_steps_sum",
+    "deaths_orphan", "deaths_starvation", "colonies_alive", "deliveries", "return_steps_sum",
+    "colonies_founded", "colonies_rebuilt",
 )
